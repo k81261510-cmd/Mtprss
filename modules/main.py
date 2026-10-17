@@ -22,6 +22,8 @@ from pyrogram.errors.exceptions.bad_request_400 import StickerEmojiInvalid
 from pyrogram.types.messages_and_media import message
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from style import Ashu 
+from classplus import is_classplus_url, sign_classplus_url, extract_content_id
+
 
 # Initialize the bot
 bot = Client(
@@ -57,6 +59,116 @@ async def account_login(bot: Client, m: Message):
 async def restart_handler(_, m):
     await m.reply_text("♦ 𝐒𝐭𝐨𝐩𝐩𝐞𝐭 ♦", True)
     os.execl(sys.executable, sys.executable, *sys.argv)
+
+@bot.on_message(filters.command(["cp", "classplus"]))
+async def classplus_download_handler(bot: Client, m: Message):
+    # Step 1: Token
+    editable = await m.reply_text(
+        "**⚡ ᴄʟᴀssᴘʟᴜs ᴠɪᴅᴇᴏ ᴅᴏᴡɴʟᴏᴀᴅᴇʀ ⚡**\n\n"
+        "🔑 **Please send your Classplus Working Token (x-access-token):**\n\n"
+        "*(If no token required, send `no`)*"
+    )
+    input_token: Message = await bot.listen(editable.chat.id)
+    raw_token = input_token.text.strip()
+    await input_token.delete(True)
+
+    # Step 2: Stream URL or contentHashId
+    await editable.edit(
+        "🔗 **Now please send Classplus Stream URL or contentHashId:**\n\n"
+        "*(e.g., https://media-cdn.classplusapp.com/drm/... or raw contentHashId)*"
+    )
+    input_url: Message = await bot.listen(editable.chat.id)
+    raw_url = input_url.text.strip()
+    await input_url.delete(True)
+
+    # Step 3: Batch / Video Name
+    await editable.edit("📝 **Now please send your Video / Batch Name:**")
+    input_name: Message = await bot.listen(editable.chat.id)
+    raw_name = input_name.text.strip()
+    await input_name.delete(True)
+
+    # Step 4: Quality
+    await editable.edit(Ashu.Q1_TEXT)
+    input_q: Message = await bot.listen(editable.chat.id)
+    raw_q = input_q.text.strip()
+    await input_q.delete(True)
+    if raw_q == "144":
+        res = "256x144"
+    elif raw_q == "240":
+        res = "426x240"
+    elif raw_q == "360":
+        res = "640x360"
+    elif raw_q == "480":
+        res = "854x480"
+    elif raw_q == "720":
+        res = "1280x720"
+    elif raw_q == "1080":
+        res = "1920x1080"
+    else:
+        res = "UN"
+
+    # Step 5: Caption
+    await editable.edit(Ashu.C1_TEXT)
+    input_c: Message = await bot.listen(editable.chat.id)
+    raw_c = input_c.text.strip()
+    await input_c.delete(True)
+    MR = f"️ ⁪⁬⁮⁮⁮" if raw_c == 'Robin' else raw_c
+
+    # Step 6: Thumbnail
+    await editable.edit(Ashu.T1_TEXT)
+    input_t: Message = await bot.listen(editable.chat.id)
+    raw_t = input_t.text.strip()
+    await input_t.delete(True)
+    await editable.delete()
+
+    thumb = raw_t
+    if thumb.startswith("http://") or thumb.startswith("https://"):
+        getstatusoutput(f"wget '{thumb}' -O 'thumb.jpg'")
+        thumb = "thumb.jpg"
+    else:
+        thumb = "no"
+
+    status_msg = await m.reply_text("🔄 **Signing Classplus URL with Token & contentHashId...**")
+
+    sign_res = sign_classplus_url(raw_url, token=raw_token)
+    if not sign_res["success"]:
+        await status_msg.edit(f"❌ **Classplus API Signing Failed:**\n`{sign_res.get('error', 'Unknown error')}`")
+        return
+
+    resolved_url = sign_res["url"]
+    keys = sign_res.get("keys", [])
+    media_type = sign_res.get("media_type", "ClassPlus Video")
+
+    clean_name = raw_name.replace("\t", "").replace(":", "").replace("/", "").replace("+", "").replace("#", "").replace("|", "").replace("@", "").replace("*", "").replace(".", "").strip()[:60]
+    filename_base = f"001) {clean_name}"
+    caption = f'**[ 🎥 ] Vid_ID:** 001.** {clean_name}{MR}.mkv\n✉️ 𝐁𝐚𝐭𝐜𝐡 » **{raw_name}**\n⚡ **Type:** {media_type}'
+
+    key_args = ""
+    if keys:
+        key_args = " " + " ".join([f'--key "{k}"' for k in keys])
+
+    header_args = ' --add-header "Referer: https://web.classplusapp.com/" --add-header "Origin: https://web.classplusapp.com"'
+
+    if raw_q != "UN":
+        ytf = f"b[height<={raw_q}]/bv[height<={raw_q}]+ba/b/bv+ba"
+    else:
+        ytf = "b/bv+ba"
+
+    if "jw-prod" in resolved_url:
+        cmd = f'yt-dlp{key_args}{header_args} -o "{filename_base}.mp4" "{resolved_url}"'
+    else:
+        cmd = f'yt-dlp{key_args}{header_args} -f "{ytf}" "{resolved_url}" -o "{filename_base}.mp4"'
+
+    Show = f"❊⟱ 𝐃𝐨𝐰𝐧𝐥𝐨𝐚𝐝𝐢𝐧𝐠 ⟱❊ »\n\n📝 𝐍𝐚𝐦𝐞 » `{filename_base}\n⌨ 𝐐𝐮𝐚𝐥𝐢𝐭𝐲 » {raw_q}`\n🏷️ **Type:** `{media_type}`\n\n**🔗 𝐔𝐑𝐋 »** `{resolved_url}`"
+    await status_msg.edit(Show)
+
+    try:
+        res_file = await helper.download_video(resolved_url, cmd, filename_base)
+        await status_msg.delete(True)
+        await helper.send_vid(bot, m, caption, res_file, thumb, filename_base, status_msg)
+        await m.reply_text("✅ 𝐒𝐮𝐜𝐜𝐞𝐬𝐬𝐟𝐮𝐥𝐥𝐲 𝐃𝐨𝐧𝐞")
+    except Exception as e:
+        await m.reply_text(f"⌘ 𝐃𝐨𝐰𝐧𝐥𝐨𝐚𝐝𝐢𝐧𝐠 𝐈𝐧𝐭𝐞𝐫𝐫𝐮𝐩𝐭𝐞𝐝:\n{str(e)}\n⌘ 𝐍𝐚𝐦𝐞 » {filename_base}\n⌘ 𝐋𝐢𝐧𝐤 » `{resolved_url}`")
 
 @bot.on_message(filters.command(["upload"]))
 async def account_login(bot: Client, m: Message):
@@ -152,7 +264,7 @@ async def account_login(bot: Client, m: Message):
 
     try:
         for i in range(count - 1, len(links)):
-
+            cp_keys = []
             V = links[i][1].replace("file/d/","uc?export=download&id=").replace("www.youtube-nocookie.com/embed", "youtu.be").replace("?modestbranding=1", "").replace("/view?usp=sharing","") # .replace("mpd","m3u8")
             url = "https://" + V
 
@@ -162,48 +274,20 @@ async def account_login(bot: Client, m: Message):
                         text = await resp.text()
                         url = re.search(r"(https://.*?playlist.m3u8.*?)\"", text).group(1)
 
-            # ========== NEW: ClassPlus logic (exactly from new.py) ==========
-            elif 'classplusapp' in url or "testbook.com" in url or "classplusapp.com/drm" in url or "media-cdn.classplusapp.com/drm" in url:
+            # ========== NEW: ClassPlus / contentHashId logic ==========
+            elif is_classplus_url(url) or 'contenthashid' in url.lower() or 'contenthashidl' in url.lower():
                 if working_token.lower() == "no":
                     await m.reply_text(f"⚠️ Token required, skipping: {links[i][0]}")
                     continue
-                if '&contentHashIdl=' not in url:
-                    await m.reply_text(f"❌ Invalid ClassPlus URL (missing contentHashIdl): {url[:100]}")
+
+                sign_res = sign_classplus_url(url, token=working_token)
+                if not sign_res["success"]:
+                    await m.reply_text(f"❌ ClassPlus API error: {sign_res.get('error', 'Failed to resolve URL')}")
                     continue
-                url, contentId = url.split('&contentHashIdl=', 1)
-                headers = {
-                    'host': 'api.classplusapp.com',
-                    'x-access-token': f'{working_token}',    
-                    'accept-language': 'EN',
-                    'api-version': '18',
-                    'app-version': '1.4.73.2',
-                    'build-number': '35',
-                    'connection': 'Keep-Alive',
-                    'content-type': 'application/json',
-                    'device-details': 'Xiaomi_Redmi 7_SDK-32',
-                    'device-id': 'c28d3cb16bbdac01',
-                    'region': 'IN',
-                    'user-agent': 'Mobile-Android',
-                    'webengage-luid': '00000187-6fe4-5d41-a530-26186858be4c',
-                    'accept-encoding': 'gzip'
-                }
-                params = {
-                    'contentId': contentId,
-                    'offlineDownload': "false"
-                }
-                try:
-                    res = requests.get("https://api.classplusapp.com/cams/uploader/video/jw-signed-url", params=params, headers=headers).json()
-                    if 'error' in res or 'Error' in res:
-                        await m.reply_text(f"❌ ClassPlus API error: {res.get('error', res.get('Error', 'Invalid token'))}")
-                        continue
-                    if "testbook.com" in url or "classplusapp.com/drm" in url or "media-cdn.classplusapp.com/drm" in url:
-                        url = res['drmUrls']['manifestUrl']
-                    else:
-                        url = res["url"]
-                except Exception as e:
-                    await m.reply_text(f"❌ ClassPlus API exception: {e}")
-                    continue
-            # =================================================================
+
+                url = sign_res["url"]
+                cp_keys = sign_res.get("keys", [])
+            # =========================================================
 
             # ========== NEW: PW logic (from new.py) with fixed double '?' ==========
             elif "d1d34p8vz63oiq" in url or "sec1.pw.live" in url:
@@ -227,10 +311,18 @@ async def account_login(bot: Client, m: Message):
             else:
                 ytf = f"b[height<={raw_text2}]/bv[height<={raw_text2}]+ba/b/bv+ba"
 
+            key_args = ""
+            if cp_keys:
+                key_args = " " + " ".join([f'--key "{k}"' for k in cp_keys])
+
+            extra_headers = ""
+            if is_classplus_url(url) or "classplusapp" in url or "media-cdn" in url or "testbook" in url:
+                extra_headers = ' --add-header "Referer: https://web.classplusapp.com/" --add-header "Origin: https://web.classplusapp.com"'
+
             if "jw-prod" in url:
-                cmd = f'yt-dlp -o "{name}.mp4" "{url}"'
+                cmd = f'yt-dlp{key_args}{extra_headers} -o "{name}.mp4" "{url}"'
             else:
-                cmd = f'yt-dlp -f "{ytf}" "{url}" -o "{name}.mp4"'
+                cmd = f'yt-dlp{key_args}{extra_headers} -f "{ytf}" "{url}" -o "{name}.mp4"'
 
             try:  
                 

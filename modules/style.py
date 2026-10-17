@@ -1,7 +1,14 @@
 
 class Ashu(object):
   
-    START_TEXT = """ʜᴇʟʟᴏ ɪ ᴀᴍ ᴀsʜᴜ ᴛᴇxᴛ ʟᴇᴇᴄʜ ʙᴏᴛ  ɪ ᴀᴍ ᴀ ʙᴏᴛ ғᴏʀ ᴅᴏᴡɴʟᴏᴀᴅ ʟɪɴᴋs ғʀᴏᴍ ʏᴏᴜʀ **.ᴛxᴛ** ғɪʟᴇ ᴀɴᴅ ᴛʜᴇɴ ᴜᴘʟᴏᴀᴅ ᴛʜᴀᴛ ғɪʟᴇ ᴏᴍ ᴛᴇʟᴇɢʀᴀᴍ sᴏ ʙᴀsɪᴄᴀʟʟʏ ɪғ ʏᴏᴜ ᴡᴀɴᴛ ᴛᴏ ᴜsᴇ ᴍᴇ ғɪʀsᴛ sᴇɴᴅ ᴍᴇ ⟰ /upload ᴄᴏᴍᴍᴀɴᴅ ᴀɴᴅ ᴛʜᴇɴ ғᴏʟʟᴏᴡ ғᴇᴡ sᴛᴇᴘs.."""
+    START_TEXT = """ʜᴇʟʟᴏ! ɪ ᴀᴍ ᴀsʜᴜ ʟᴇᴇᴄʜ ʙᴏᴛ.
+
+✦ **Available Commands:**
+⟰ `/upload` - Batch download from **.txt** file (Supports PW, Classplus, VisionIAS, etc.)
+⚡ `/cp` - Download Classplus video directly using **Token & contentHashId / Stream Link**
+♦ `/stop` - Restart the bot
+
+sᴇɴᴅ ᴀ ᴄᴏᴍᴍᴀɴᴅ ᴛᴏ ɢᴇᴛ sᴛᴀʀᴛᴇᴅ!"""
 
     Q1_TEXT = """<b>
 ❏ sᴇɴᴅ ǫᴜᴀʟɪᴛʏ ʏᴏᴜ ᴡᴀɴᴛ
