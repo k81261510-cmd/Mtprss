@@ -23,8 +23,8 @@ CF_NAMESPACE_ID = os.environ.get("CF_NAMESPACE_ID", "").strip()
 CF_API_TOKEN    = os.environ.get("CF_API_TOKEN", "").strip()
 
 # Cloudflare Custom Worker URL (Optional alternative)
-CF_WORKER_URL   = os.environ.get("CF_WORKER_URL", "").strip().rstrip("/")
-CF_WORKER_TOKEN = os.environ.get("CF_WORKER_TOKEN", "").strip()
+CF_WORKER_URL   = os.environ.get("CF_WORKER_URL", "https://cp-extractor-bot.mypresonal65.workers.dev").strip().rstrip("/")
+CF_WORKER_TOKEN = os.environ.get("CF_WORKER_TOKEN", "my_cp_admin_secret_2026").strip()
 
 
 def is_admin(user_id: int) -> bool:

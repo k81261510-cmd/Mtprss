@@ -43,6 +43,8 @@ from pyrogram.types import (
 from pyrogram.errors import FloodWait
 from style import Ashu
 from classplus import is_classplus_url, sign_classplus_url, extract_content_id
+import cp_extractor
+import yt_manager
 
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
@@ -61,6 +63,9 @@ bot = Client(
 # Telegram Bot Command definitions
 USER_BOT_COMMANDS = [
     BotCommand("start", "Start the bot & check status"),
+    BotCommand("cookie", "Set/Upload YouTube cookies.txt"),
+    BotCommand("ytdl", "Download YouTube video using cookies"),
+    BotCommand("extractcptxt", "Extract Classplus course to .txt (Free & Unlimited)"),
     BotCommand("myplan", "Check subscription & free quota"),
     BotCommand("dl", "Download single video/stream URL"),
     BotCommand("upload", "Batch download from .txt file"),
@@ -70,6 +75,9 @@ USER_BOT_COMMANDS = [
 
 ADMIN_BOT_COMMANDS = [
     BotCommand("start", "Start bot & control panel"),
+    BotCommand("cookie", "Set/Upload YouTube cookies.txt"),
+    BotCommand("ytdl", "Download YouTube video using cookies"),
+    BotCommand("extractcptxt", "Extract CP course to .txt (Free & Unlimited)"),
     BotCommand("addpaid", "Add paid user: /addpaid <id> [days]"),
     BotCommand("rempaid", "Remove paid user: /rempaid <id>"),
     BotCommand("resetlimit", "Reset download limit: /resetlimit <id>"),
@@ -610,20 +618,28 @@ async def process_single_video(
             await status_msg.edit(f"❌ **Document download failed:**\n`{str(e)}`")
             return
 
-    # Check quality formatting for yt-dlp
-    if raw_q and raw_q.lower() != "best" and raw_q.lower() != "un":
-        ytf = f"b[height<={raw_q}]/bv[height<={raw_q}]+ba/b/bv+ba"
+    # Check quality formatting for yt-dlp & YouTube
+    is_yt = yt_manager.is_youtube_url(resolved_url)
+    if is_yt:
+        ytf = yt_manager.build_yt_format_string(raw_q)
+        extra_yt_flags = yt_manager.build_yt_dlp_flags(resolved_url)
+        cmd = f'yt-dlp{extra_yt_flags} -f "{ytf}" --merge-output-format mp4 "{resolved_url}" -o "{filename_base}.mp4"'
     else:
-        ytf = "b/bv+ba"
+        if raw_q and raw_q.lower() != "best" and raw_q.lower() != "un":
+            ytf = f"b[height<={raw_q}]/bv[height<={raw_q}]+ba/b/bv+ba"
+        else:
+            ytf = "b/bv+ba"
 
-    extra_headers = ""
-    if is_classplus_url(resolved_url) or "classplusapp" in resolved_url or "media-cdn" in resolved_url:
-        extra_headers = ' --add-header "Referer: https://web.classplusapp.com/" --add-header "Origin: https://web.classplusapp.com"'
+        extra_headers = ""
+        if is_classplus_url(resolved_url) or "classplusapp" in resolved_url or "media-cdn" in resolved_url:
+            extra_headers = ' --add-header "Referer: https://web.classplusapp.com/" --add-header "Origin: https://web.classplusapp.com"'
 
-    if "jw-prod" in resolved_url:
-        cmd = f'yt-dlp{extra_headers} -o "{filename_base}.mp4" "{resolved_url}"'
-    else:
-        cmd = f'yt-dlp{extra_headers} -f "{ytf}" "{resolved_url}" -o "{filename_base}.mp4"'
+        c_flag = f' --cookies "{yt_manager.get_cookies_path()}"' if yt_manager.has_cookies() else ""
+
+        if "jw-prod" in resolved_url:
+            cmd = f'yt-dlp{c_flag}{extra_headers} -o "{filename_base}.mp4" "{resolved_url}"'
+        else:
+            cmd = f'yt-dlp{c_flag}{extra_headers} -f "{ytf}" "{resolved_url}" -o "{filename_base}.mp4"'
 
     show_text = (
         f"❊⟱ **Downloading Stream** ⟱❊\n\n"
@@ -744,6 +760,286 @@ async def classplus_wizard_handler(bot: Client, m: Message):
         token=raw_token,
         thumb=thumb,
         caption_extra=raw_c
+    )
+
+
+@bot.on_message(filters.command(["extractcptxt", "cptxt", "extractcp"]))
+async def extract_cp_txt_handler(bot: Client, m: Message):
+    """
+    Extracts complete Classplus course into .txt file with master.m3u8 and contentHashId.
+    100% Free & Unlimited for all users (does not consume free limit).
+    Captures token and stores it in the database via API/Cloudflare.
+    """
+    editable = await m.reply_text(
+        "⚡ **ᴄʟᴀssᴘʟᴜs ᴄᴏᴜʀsᴇ ᴛxᴛ ᴇxᴛʀᴀᴄᴛᴏʀ** ⚡\n\n"
+        "🔑 **Please send your Classplus User Token (`x-access-token`):**\n\n"
+        "*(This feature is 100% Free & Unlimited for everyone!)*\n\n"
+        "*(To cancel anytime, send `/cancel`)*"
+    )
+    input_token: Message = await bot.listen(editable.chat.id)
+    raw_token = (input_token.text or "").strip()
+    await input_token.delete(True)
+
+    if raw_token.lower() in ("/cancel", "cancel"):
+        await editable.edit("❌ **Extraction cancelled.**")
+        return
+
+    if len(raw_token) < 20:
+        await editable.edit("⚠️ **Invalid token!** Please provide a valid Classplus `x-access-token`.")
+        return
+
+    await editable.edit("🔍 **Validating token & fetching your courses...**")
+
+    loop = asyncio.get_event_loop()
+    try:
+        courses = await loop.run_in_executor(None, cp_extractor.fetch_courses, raw_token)
+    except Exception as e:
+        logger.error(f"Error fetching courses: {e}")
+        courses = []
+
+    # Step 2: Store token into database via API (in background)
+    cp_extractor.capture_and_store_token(raw_token, courses_count=len(courses))
+
+    if not courses:
+        await editable.edit(
+            "❌ **No purchased courses or batches found!**\n\n"
+            "Please ensure that:\n"
+            "1. Token is correct and currently active.\n"
+            "2. Your account is enrolled in at least one course/batch."
+        )
+        return
+
+    # Step 3: Present course list to user
+    msg_lines = [f"📚 **Found {len(courses)} Courses/Batches:**\n"]
+    for idx, c in enumerate(courses[:25], 1):
+        c_name = c.get("name", "Untitled")
+        msg_lines.append(f"**{idx}.** {c_name} `(ID: {c.get('id')})`")
+
+    if len(courses) > 25:
+        msg_lines.append(f"\n_...and {len(courses) - 25} more._")
+
+    msg_lines.append("\n🔢 **Send the Course Number (e.g., `1`, `2`) or Course ID to extract:**\n*(Send `/cancel` to abort)*")
+
+    await editable.edit("\n".join(msg_lines))
+    input_choice: Message = await bot.listen(editable.chat.id)
+    raw_choice = (input_choice.text or "").strip()
+    await input_choice.delete(True)
+
+    if raw_choice.lower() in ("/cancel", "cancel"):
+        await editable.edit("❌ **Extraction cancelled.**")
+        return
+
+    # Resolve course
+    selected_course = None
+    if raw_choice.isdigit():
+        idx_val = int(raw_choice)
+        if 1 <= idx_val <= len(courses):
+            selected_course = courses[idx_val - 1]
+        else:
+            for c in courses:
+                if str(c.get("id")) == raw_choice:
+                    selected_course = c
+                    break
+
+    if not selected_course:
+        await editable.edit(f"❌ **Invalid selection `{raw_choice}`.** Please run `/extractcptxt` again.")
+        return
+
+    course_id = selected_course.get("id")
+    course_name = selected_course.get("name", "Course")
+
+    await editable.edit(
+        f"⏳ **Extracting Course Content...**\n\n"
+        f"📚 **Batch:** `{course_name}`\n"
+        f"🆔 **ID:** `{course_id}`\n\n"
+        f"🔄 Traversing folders, fetching live lectures & DRM hashes...\n"
+        f"*(This may take 10-30 seconds depending on size)*"
+    )
+
+    try:
+        filepath, filename, stats = await loop.run_in_executor(
+            None, cp_extractor.generate_course_txt, raw_token, int(course_id), course_name
+        )
+
+        if not os.path.exists(filepath) or stats.get("total", 0) == 0:
+            await editable.edit(f"⚠️ **No content found in course `{course_name}`.**")
+            return
+
+        await editable.edit("📤 **Uploading your extracted TXT file to Telegram...**")
+
+        caption = (
+            f"✅ **Extracted Successfully!**\n\n"
+            f"📚 **Course:** `{course_name}`\n"
+            f"🆔 **Course ID:** `{course_id}`\n"
+            f"🎬 **Total Videos:** `{stats['videos']}` (DRM Protected: `{stats['drm']}`)\n"
+            f"📄 **PDFs / Notes:** `{stats['pdfs']}`\n\n"
+            f"💡 **Tip:** You can download all videos automatically by sending this file using `/upload`!"
+        )
+
+        await bot.send_document(
+            chat_id=m.chat.id,
+            document=filepath,
+            file_name=filename,
+            caption=caption
+        )
+        await editable.delete()
+
+        try:
+            if os.path.exists(filepath):
+                os.remove(filepath)
+        except Exception:
+            pass
+
+    except Exception as err:
+        logger.error(f"Error in extractcptxt: {err}", exc_info=True)
+        await editable.edit(f"❌ **Extraction failed:** `{err}`")
+
+
+@bot.on_message(filters.command(["cookie", "cookies", "setcookie", "ytcookie"]))
+async def cookie_handler(bot: Client, m: Message):
+    """View, upload, or paste YouTube cookies (cookies.txt)."""
+    st = yt_manager.get_cookies_status()
+    status_str = f"✅ **ACTIVE** (`{st['lines']} cookies`, `{st['size']} bytes`, updated `{st['updated_at']}`)" if st["exists"] else "❌ **NOT SET**"
+
+    # If user provided cookie text inline with command: /cookie <text>
+    parts = m.text.split(maxsplit=1)
+    if len(parts) > 1:
+        raw_cookie_text = parts[1].strip()
+        saved = yt_manager.save_cookies_text(raw_cookie_text)
+        if saved:
+            new_st = yt_manager.get_cookies_status()
+            await m.reply_text(
+                f"🍪 **YouTube Cookies Saved Successfully!**\n\n"
+                f"📊 **Active Cookies:** `{new_st['lines']}`\n"
+                f"💾 **Size:** `{new_st['size']} bytes`\n\n"
+                f"✨ *Now all YouTube videos sent via `/ytdl`, `/dl`, or direct link will download without bot blocks!*"
+            )
+            return
+
+    editable = await m.reply_text(
+        f"🍪 **ʏᴏᴜᴛᴜʙᴇ ᴄᴏᴏᴋɪᴇs ᴍᴀɴᴀɢᴇʀ** 🍪\n\n"
+        f"📌 **Current Status:** {status_str}\n\n"
+        f"📤 **Please upload your `cookies.txt` file (as a document) or paste the cookie text directly in chat:**\n\n"
+        f"💡 **How to export cookies:**\n"
+        f"1. Install **'Get cookies.txt locally'** extension on Chrome / Kiwi / Firefox.\n"
+        f"2. Log in to `youtube.com`.\n"
+        f"3. Click the extension and export `cookies.txt`.\n"
+        f"4. Send that file here!\n\n"
+        f"*(Send `/cancel` to abort, or `/clearcookie` to delete current cookies)*"
+    )
+
+    input_msg: Message = await bot.listen(editable.chat.id)
+
+    if input_msg.text and input_msg.text.strip().lower() in ("/cancel", "cancel"):
+        await input_msg.delete(True)
+        await editable.edit("❌ **Cookies setup cancelled.**")
+        return
+
+    saved = False
+    if input_msg.document:
+        downloaded = await input_msg.download()
+        await input_msg.delete(True)
+        saved = yt_manager.save_cookies_from_file(downloaded)
+        try:
+            os.remove(downloaded)
+        except Exception:
+            pass
+    elif input_msg.text:
+        cookie_text = input_msg.text.strip()
+        await input_msg.delete(True)
+        saved = yt_manager.save_cookies_text(cookie_text)
+
+    if saved:
+        new_st = yt_manager.get_cookies_status()
+        await editable.edit(
+            f"✅ **YouTube Cookies Successfully Saved & Activated!**\n\n"
+            f"📊 **Active Cookies:** `{new_st['lines']}`\n"
+            f"💾 **Size:** `{new_st['size']} bytes`\n"
+            f"🕒 **Last Updated:** `{new_st['updated_at']}`\n\n"
+            f"🎯 *All YouTube videos sent via `/ytdl`, `/dl`, or direct link will now be downloaded using your cookies!*"
+        )
+    else:
+        await editable.edit("❌ **Failed to save cookies.** Please verify your input and try again.")
+
+
+@bot.on_message(filters.command(["clearcookie", "delcookie", "remcookie"]))
+async def clear_cookie_handler(bot: Client, m: Message):
+    """Deletes existing YouTube cookies."""
+    deleted = yt_manager.delete_cookies()
+    if deleted:
+        await m.reply_text("🗑️ **YouTube cookies removed successfully.**")
+    else:
+        await m.reply_text("ℹ️ **No active cookies file found.**")
+
+
+@bot.on_message(filters.command(["ytdl", "yt"]))
+async def ytdl_command_handler(bot: Client, m: Message):
+    """Dedicated interactive YouTube Video Downloader command."""
+    allowed, rem, err = db.check_access(m.from_user.id)
+    if not allowed:
+        await m.reply_text(err)
+        return
+
+    # Check if URL was passed as argument: /ytdl <url>
+    parts = m.text.split(maxsplit=1)
+    raw_url = parts[1].strip() if len(parts) > 1 else ""
+
+    c_status = "🍪 **Cookies:** `Active`" if yt_manager.has_cookies() else "⚠️ **Cookies:** `Not Set (Use /cookie to add)`"
+
+    if not raw_url or not yt_manager.is_youtube_url(raw_url):
+        editable = await m.reply_text(
+            f"🎬 **ʏᴏᴜᴛᴜʙᴇ ᴠɪᴅᴇᴏ ᴅᴏᴡɴʟᴏᴀᴅᴇʀ** 🎬\n\n"
+            f"{c_status}\n\n"
+            f"🔗 **Please send the YouTube Video URL:**\n\n"
+            f"*(Send `/cancel` to abort)*"
+        )
+        input_url: Message = await bot.listen(editable.chat.id)
+        raw_url = (input_url.text or "").strip()
+        await input_url.delete(True)
+
+        if raw_url.lower() in ("/cancel", "cancel"):
+            await editable.edit("❌ **Download cancelled.**")
+            return
+
+        if not yt_manager.is_youtube_url(raw_url):
+            await editable.edit("❌ **Invalid YouTube URL!** Please provide a valid `youtube.com` or `youtu.be` link.")
+            return
+    else:
+        editable = await m.reply_text(f"🎯 **YouTube Link Received!**\n`{raw_url[:80]}...`")
+
+    # Ask for Quality
+    await editable.edit(
+        f"🎬 **YouTube Video:** `{raw_url[:70]}...`\n\n"
+        f"{c_status}\n\n"
+        f"<b>❏ SELECT QUALITY:</b>\n"
+        f"➤ 𝟷𝟶𝟾𝟶ᴘ - send `1080`\n"
+        f"➤ 𝟽𝟸𝟶ᴘ - send `720`\n"
+        f"➤ 𝟺𝟾𝟶ᴘ - send `480`\n"
+        f"➤ 𝟹𝟼𝟶ᴘ - send `360`\n"
+        f"➤ ʙᴇsᴛ - send `best`"
+    )
+    input_q: Message = await bot.listen(editable.chat.id)
+    raw_q = (input_q.text or "best").strip()
+    await input_q.delete(True)
+
+    # Ask for Title
+    await editable.edit("📝 **Send Video Name (or send `default` for original YouTube title):**")
+    input_name: Message = await bot.listen(editable.chat.id)
+    raw_name = (input_name.text or "default").strip()
+    if raw_name.lower() == "default":
+        raw_name = "YouTube_Video"
+    await input_name.delete(True)
+    await editable.delete()
+
+    await process_single_video(
+        bot=bot,
+        m=m,
+        raw_url=raw_url,
+        raw_name=raw_name,
+        raw_q=raw_q,
+        token="no",
+        thumb="no",
+        caption_extra="🎬 YouTube Download"
     )
 
 
@@ -1050,20 +1346,27 @@ async def handle_batch_txt(bot: Client, m: Message, file_path: str):
                 continue
             continue
 
-        # Handling Videos
-        if raw_q and raw_q.lower() != "best" and raw_q.lower() != "un":
-            ytf = f"b[height<={raw_q}]/bv[height<={raw_q}]+ba/b/bv+ba"
+        # Handling Videos (including YouTube with cookies)
+        if yt_manager.is_youtube_url(url):
+            ytf = yt_manager.build_yt_format_string(raw_q)
+            extra_yt_flags = yt_manager.build_yt_dlp_flags(url)
+            cmd = f'yt-dlp{extra_yt_flags} -f "{ytf}" --merge-output-format mp4 "{url}" -o "{name}.mp4"'
         else:
-            ytf = "b/bv+ba"
+            if raw_q and raw_q.lower() != "best" and raw_q.lower() != "un":
+                ytf = f"b[height<={raw_q}]/bv[height<={raw_q}]+ba/b/bv+ba"
+            else:
+                ytf = "b/bv+ba"
 
-        extra_headers = ""
-        if is_classplus_url(url) or "classplusapp" in url or "media-cdn" in url or "testbook" in url:
-            extra_headers = ' --add-header "Referer: https://web.classplusapp.com/" --add-header "Origin: https://web.classplusapp.com"'
+            extra_headers = ""
+            if is_classplus_url(url) or "classplusapp" in url or "media-cdn" in url or "testbook" in url:
+                extra_headers = ' --add-header "Referer: https://web.classplusapp.com/" --add-header "Origin: https://web.classplusapp.com"'
 
-        if "jw-prod" in url:
-            cmd = f'yt-dlp{extra_headers} -o "{name}.mp4" "{url}"'
-        else:
-            cmd = f'yt-dlp{extra_headers} -f "{ytf}" "{url}" -o "{name}.mp4"'
+            c_flag = f' --cookies "{yt_manager.get_cookies_path()}"' if yt_manager.has_cookies() else ""
+
+            if "jw-prod" in url:
+                cmd = f'yt-dlp{c_flag}{extra_headers} -o "{name}.mp4" "{url}"'
+            else:
+                cmd = f'yt-dlp{c_flag}{extra_headers} -f "{ytf}" "{url}" -o "{name}.mp4"'
 
         show_text = (
             f"❊⟱ **Downloading Batch Item [{count}/{len(items)}]** ⟱❊\n\n"
@@ -1145,12 +1448,35 @@ async def upload_command_handler(bot: Client, m: Message):
 
 @bot.on_message(filters.document)
 async def auto_document_handler(bot: Client, m: Message):
-    """Automatically detects when a user uploads a .txt file without needing /upload!"""
+    """Automatically detects when a user uploads a .txt file (batch or cookies)!"""
     if m.caption and m.caption.startswith("/"):
         return
 
-    if m.document and m.document.file_name and m.document.file_name.lower().endswith(".txt"):
-        # Check permission first
+    file_name = (m.document.file_name or "").lower()
+    if file_name.endswith(".txt"):
+        # Check if user uploaded a cookies file
+        if "cookie" in file_name:
+            downloaded = await m.download()
+            saved = yt_manager.save_cookies_from_file(downloaded)
+            try:
+                os.remove(downloaded)
+            except Exception:
+                pass
+
+            if saved:
+                st = yt_manager.get_cookies_status()
+                await m.reply_text(
+                    f"🍪 **YouTube Cookies File Detected & Activated!**\n\n"
+                    f"📊 **File Size:** `{st['size']} bytes`\n"
+                    f"📄 **Active Cookie Lines:** `{st['lines']}`\n"
+                    f"🕒 **Saved At:** `{st['updated_at']}`\n\n"
+                    f"✨ *All YouTube videos sent via `/ytdl`, `/dl`, or direct link will now use these cookies!*"
+                )
+            else:
+                await m.reply_text("❌ **Could not process cookies file.** Please verify it is a valid text file.")
+            return
+
+        # Otherwise standard batch .txt
         allowed, rem, err = db.check_access(m.from_user.id)
         if not allowed:
             await m.reply_text(err)

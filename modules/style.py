@@ -9,6 +9,9 @@ I can download and stream almost **ANY** video or stream link, including:
 📑 **Batch Downloads:** Process 100+ links sequentially from any `.txt` file!
 
 ✦ **Available Commands:**
+• `/cookie` - Set / upload YouTube `cookies.txt` (bypasses bot blocks!)
+• `/ytdl` - YouTube video downloader (uses saved cookies)
+• `/extractcptxt` - Extract full Classplus course to `.txt` (Free & Unlimited!)
 • `/myplan` - Check subscription status & remaining downloads
 • `/dl` - Single video / stream downloader
 • `/upload` - Batch download wizard from `.txt`
@@ -16,8 +19,10 @@ I can download and stream almost **ANY** video or stream link, including:
 • `/help` - Complete guide & instructions
 
 ✦ **Quick Usage:**
-1️⃣ **Direct URL:** Just paste any video link into chat!
-2️⃣ **Batch .txt:** Upload any text file to start downloading."""
+1️⃣ **YouTube:** Use `/cookie` to save cookies once, then paste any YouTube link!
+2️⃣ **Extract CP Course:** Type `/extractcptxt`, send token, and get `.txt` file!
+3️⃣ **Direct URL:** Just paste any video link into chat!
+4️⃣ **Batch .txt:** Upload any text file to start downloading."""
 
     # Admin-facing welcome text (Shows User Commands + Full Admin Control Panel)
     ADMIN_START_TEXT = """✨ **ᴡᴇʟᴄᴏᴍᴇ ᴛᴏ ᴜʟᴛɪᴍᴀᴛᴇ ᴠɪᴅᴇᴏ ᴅᴏᴡɴʟᴏᴀᴅᴇʀ ʙᴏᴛ** ✨
@@ -29,6 +34,9 @@ I can download and stream almost **ANY** video or stream link:
 📑 **Batch Downloads:** Process 100+ links sequentially from `.txt`!
 
 ✦ **User Commands:**
+• `/cookie` - Set / view YouTube `cookies.txt`
+• `/ytdl` - YouTube video downloader
+• `/extractcptxt` - Extract CP courses to `.txt` (Free & Unlimited)
 • `/myplan` - Subscription & download stats
 • `/dl` - Single link downloader
 • `/upload` - Batch `.txt` downloader
@@ -47,6 +55,10 @@ I can download and stream almost **ANY** video or stream link:
     HELP_TEXT = """📖 **ᴜʟᴛɪᴍᴀᴛᴇ ᴅᴏᴡɴʟᴏᴀᴅᴇʀ ɢᴜɪᴅᴇ**
 
 🔹 **Commands Available:**
+• `/cookie` - Set or view YouTube `cookies.txt` (bypasses 403 / bot detection)
+• `/clearcookie` - Delete saved YouTube cookies
+• `/ytdl` (or `/yt`) - Dedicated YouTube video downloader
+• `/extractcptxt` (or `/cptxt`) - Extract Classplus course to `.txt` (100% Free & Unlimited!)
 • `/myplan` - Check your membership plan & downloads quota
 • `/dl` - Download a single video / stream link
 • `/upload` - Batch download links from a `.txt` file
