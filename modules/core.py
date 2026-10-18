@@ -239,6 +239,7 @@ async def download_drm_mpd(url: str, name: str, keys: list = None, quality: str 
     Downloads and decrypts MPD / M3U8 stream using N_m3u8DL-RE with FFmpeg merging.
     """
     n_bin = get_n_m3u8dl_bin()
+    url = url.strip().strip('"').strip("'")
     clean_name = re.sub(r'[\\/*?:"<>|]', '', name).strip()
     
     # Remove existing files with the same name before downloading
@@ -263,6 +264,13 @@ async def download_drm_mpd(url: str, name: str, keys: list = None, quality: str 
         "--check-segments-count", "false",
     ]
 
+    # Pass all decryption keys
+    if keys:
+        for k in keys:
+            if k and isinstance(k, str) and k.strip():
+                clean_k = k.strip().strip('"').strip("'")
+                cmd_args.extend(["--key", clean_k])
+
     # Selective quality with fallback so it never fails due to missing resolution
     if quality:
         digits = re.findall(r'\d+', str(quality))
@@ -286,19 +294,9 @@ async def download_drm_mpd(url: str, name: str, keys: list = None, quality: str 
             "-H", "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
         ])
 
-    # If mp4decrypt or ffmpeg exists, pass it
-    mp4dec = shutil.which("mp4decrypt") or ("mp4decrypt.exe" if os.path.isfile("mp4decrypt.exe") else None)
-    if mp4dec:
-        cmd_args.extend(["--decryption-binary-path", os.path.abspath(mp4dec)])
-
     ffm = shutil.which("ffmpeg") or ("ffmpeg.exe" if os.path.isfile("ffmpeg.exe") else None)
     if ffm:
         cmd_args.extend(["--ffmpeg-binary-path", os.path.abspath(ffm)])
-
-    if keys:
-        for k in keys:
-            if k and isinstance(k, str) and k.strip():
-                cmd_args.extend(["--key", k.strip()])
 
     print(f"[N_m3u8DL-RE Download] Executing: {' '.join(cmd_args)}")
     logging.info(f"[N_m3u8DL-RE Download] Executing: {' '.join(cmd_args)}")

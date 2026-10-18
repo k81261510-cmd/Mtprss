@@ -159,7 +159,7 @@ async def classplus_download_handler(bot: Client, m: Message):
     await status_msg.edit(Show)
 
     try:
-        if keys:
+        if keys or ".mpd" in resolved_url.lower() or ".m3u8" in resolved_url.lower() or is_classplus_url(resolved_url):
             res_file = await helper.download_drm_mpd(resolved_url, filename_base, keys=keys, quality=raw_q)
         else:
             res_file = await helper.download_video(resolved_url, cmd, filename_base)
