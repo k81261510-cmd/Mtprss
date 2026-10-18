@@ -81,36 +81,106 @@ Render allows you to run Dockerized applications with automatic builds:
 
 ### 2. 🔴 Deploy on Heroku
 
-Heroku supports both native Python buildpack and Docker deployment:
+Heroku allows you to host the bot easily using its **Container (Docker) stack** so that all required tools (`N_m3u8DL-RE`, `mp4decrypt`, `ffmpeg`, and Widevine tools) run out of the box without any missing dependency.
 
-#### Method A: Using Heroku CLI & Docker (Recommended)
+---
+
+#### 🌐 Method A: Deploy via Heroku Web Dashboard (No Coding / CLI Needed)
+
+1. **Push to GitHub**:
+   Make sure you have pushed all the files from this folder to your GitHub repository.
+
+2. **Create New Heroku App**:
+   - Go to [dashboard.heroku.com](https://dashboard.heroku.com/) and sign in.
+   - Click the **New** button in the top-right corner and select **Create new app**.
+   - Give your app a unique name (e.g., `my-ultimate-leech-bot`) and select your region (United States or Europe).
+   - Click **Create app**.
+
+3. **Set Container Stack**:
+   - Open your terminal / CMD and set the stack to container:
+     ```bash
+     heroku stack:set container -a your-app-name
+     ```
+   *(Note: This ensures Heroku builds using the included [heroku.yml](file:///c:/Users/Dell/Desktop/Cp-Api-main/Mtprs-main/heroku.yml) and [Dockerfile](file:///c:/Users/Dell/Desktop/Cp-Api-main/Mtprs-main/Dockerfile) with all Linux DRM tools).*
+
+4. **Add Environment Variables (Config Vars)**:
+   - In your Heroku app dashboard, click on the **Settings** tab.
+   - Scroll down to **Config Vars** and click **Reveal Config Vars**.
+   - Add the following keys and values:
+     | KEY | VALUE |
+     | :--- | :--- |
+     | `API_ID` | `Your Telegram API ID` |
+     | `API_HASH` | `Your Telegram API Hash` |
+     | `BOT_TOKEN` | `Your Bot Token from @BotFather` |
+     | `WEBHOOK` | `True` |
+
+5. **Connect GitHub and Deploy**:
+   - Click on the **Deploy** tab.
+   - Under **Deployment method**, select **GitHub**.
+   - Connect your GitHub account and search for your repository name.
+   - Click **Connect** next to your repository.
+   - Scroll down to **Manual deploy**, select the `main` branch, and click **Deploy Branch**.
+   - Wait 2–3 minutes for Heroku to build the Docker container and install the tools.
+
+6. **Turn ON the Dyno (CRITICAL STEP)**:
+   - Once deployment says *Build Succeeded*, go to the **Resources** tab at the top.
+   - Under **Free / Eco Dynos**, you will see **`worker`** (or `web`).
+   - Click the **pencil icon ✏️** on the right side.
+   - Toggle the switch to **ON** (Blue) and click **Confirm**.
+
+7. **Verify Bot is Running**:
+   - Click **More** (top right) -> **View logs**.
+   - You should see:
+     ```text
+     [Telegram Bot] Connected to Telegram API successfully!
+     [Web Server] Started HTTP server on port ... for Render/Heroku uptime
+     ```
+   - Go to Telegram and type `/start` in your bot!
+
+---
+
+#### 💻 Method B: Deploy via Heroku CLI (Fastest for Developers)
+
+Run these commands in your project folder (`Mtprs-main`):
+
 ```bash
-# Login to Heroku Container Registry
+# 1. Log in to Heroku CLI
 heroku login
-heroku container:login
 
-# Create a new Heroku app
-heroku create your-bot-app-name
+# 2. Create a new Heroku app with container stack
+heroku create your-app-name --stack container
 
-# Set Config Vars
-heroku config:set API_ID="your_api_id" -a your-bot-app-name
-heroku config:set API_HASH="your_api_hash" -a your-bot-app-name
-heroku config:set BOT_TOKEN="your_bot_token" -a your-bot-app-name
-heroku config:set WEBHOOK="True" -a your-bot-app-name
+# 3. Add your Telegram credentials as config variables
+heroku config:set API_ID="your_api_id" -a your-app-name
+heroku config:set API_HASH="your_api_hash" -a your-app-name
+heroku config:set BOT_TOKEN="your_bot_token" -a your-app-name
+heroku config:set WEBHOOK="True" -a your-app-name
 
-# Push and release Docker container
-heroku container:push worker -a your-bot-app-name
-heroku container:release worker -a your-bot-app-name
+# 4. Push the code to Heroku Git to build
+git push heroku main
 
-# Scale worker dyno
-heroku ps:scale worker=1 -a your-bot-app-name
+# 5. Scale up the worker dyno to start the bot
+heroku ps:scale worker=1 -a your-app-name
+
+# 6. View live logs to check bot status
+heroku logs --tail -a your-app-name
 ```
 
-#### Method B: Using Buildpacks with Git
-1. Add standard Python buildpack: `heroku/python`
-2. Add FFmpeg buildpack: `https://github.com/jonathanong/heroku-buildpack-ffmpeg-latest.git`
-3. Push to `heroku main`: `git push heroku main`
-4. Scale worker: `heroku ps:scale worker=1`
+---
+
+#### 🔘 Method C: 1-Click Heroku Deploy Button
+
+Add this button to your repository README to deploy with a single click:
+
+[![Deploy to Heroku](https://www.herokucdn.com/deploy/button.svg)](https://heroku.com/deploy)
+
+---
+
+#### ⚠️ Heroku Troubleshooting Tips
+
+- **Dyno Stopped / Bot Not Responding**: Make sure you toggled the worker dyno **ON** in the **Resources** tab. By default, Heroku leaves dynos turned off after the first build.
+- **Port Binding Error on Web Dyno**: If you use the `web` dyno instead of `worker`, the bot already binds to Heroku's `$PORT` dynamically, so web dynos work seamlessly as well.
+- **Viewing Errors**: Run `heroku logs --tail -a your-app-name` to inspect live logs.
 
 ---
 
