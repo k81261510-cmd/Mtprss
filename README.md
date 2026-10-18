@@ -23,14 +23,25 @@ A high-performance Telegram Video Leech & DRM Decryption Bot built with **Pyrogr
 
 ## 🤖 Bot Commands
 
+### 👤 User Commands
 | Command | Description |
 | :--- | :--- |
 | `/start` | Start the bot and view available options. |
 | `/help` | Detailed guide with examples for all platforms. |
+| `/myplan` | Check your membership plan, downloads used, and remaining free quota. |
 | `/dl` or `/download` | Direct single-link download (or just paste link directly in chat). |
 | `/upload` | Start batch download from a `.txt` file (or just send .txt file). |
 | `/cp` or `/classplus` | Direct Classplus video download with Token & `contentHashId` / URL. |
 | `/stop` | Restart the bot process. |
+
+### 👑 Admin Commands
+| Command | Description | Example |
+| :--- | :--- | :--- |
+| `/addpaid <user_id>` | Grant unlimited Paid Membership to a user | `/addpaid 123456789` |
+| `/rempaid <user_id>` | Remove Paid Membership from a user | `/rempaid 123456789` |
+| `/resetlimit <user_id>` | Reset user's downloaded count back to 0 | `/resetlimit 123456789` |
+| `/status <user_id>` | Inspect any user's membership and download stats | `/status 123456789` |
+| `/paidusers` | List all active paid members | `/paidusers` |
 
 ---
 
@@ -43,8 +54,11 @@ Configure these variables before running the bot:
 | `API_ID` | **Yes** | Your Telegram API ID from [my.telegram.org](https://my.telegram.org) | `29719806` |
 | `API_HASH` | **Yes** | Your Telegram API Hash from [my.telegram.org](https://my.telegram.org) | `c8e87805739aa77bd5bd...` |
 | `BOT_TOKEN` | **Yes** | Bot token obtained from [@BotFather](https://t.me/BotFather) | `7123456789:AAF...` |
+| `OWNER_ID` | Recommended | Telegram user ID of the Bot Owner / Primary Admin | `123456789` |
+| `ADMINS` | No | Additional Admin IDs separated by spaces | `123456789 987654321` |
+| `FREE_LIMIT` | No | Maximum free video downloads allowed for free users (Default: `5`) | `5` |
 | `PORT` | No | Port for the built-in keep-alive web server (Default: `8870` or `8080`) | `8080` |
-| `WEBHOOK` | No | Keep `True` to enable dummy HTTP server for cloud platforms (Render/Railway) | `True` |
+| `WEBHOOK` | No | Keep `True` to enable dummy HTTP server for cloud platforms (Render/Heroku) | `True` |
 
 > [!TIP]
 > You can set these in your hosting dashboard under **Environment Variables**, or in `modules/vars.py` directly for local testing.

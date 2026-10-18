@@ -23,8 +23,9 @@ except Exception:
     pass
 
 import core as helper
+import database as db
 from utils import progress_bar
-from vars import API_ID, API_HASH, BOT_TOKEN, WEBHOOK, PORT
+from vars import API_ID, API_HASH, BOT_TOKEN, WEBHOOK, PORT, OWNER_ID, ADMINS, FREE_LIMIT, is_admin
 from aiohttp import ClientSession, web
 from pyromod import listen
 from subprocess import getstatusoutput
@@ -66,14 +67,25 @@ async def web_server():
     return web_app
 
 
+# =========================================================================
+# User Info & Membership Commands
+# =========================================================================
+
 @bot.on_message(filters.command(["start"]))
 async def start_handler(bot: Client, m: Message):
+    # Register/update user in database
+    db.get_user(
+        user_id=m.from_user.id,
+        first_name=m.from_user.first_name or "",
+        username=m.from_user.username or ""
+    )
     keyboard = InlineKeyboardMarkup([
         [
             InlineKeyboardButton("⚡ Classplus (/cp)", callback_data="cp_help"),
             InlineKeyboardButton("📑 Batch (.txt)", callback_data="batch_help")
         ],
         [
+            InlineKeyboardButton("💎 My Plan (/myplan)", callback_data="my_plan"),
             InlineKeyboardButton("📖 Help & Guide", callback_data="full_help")
         ]
     ])
@@ -85,11 +97,168 @@ async def help_handler(bot: Client, m: Message):
     await m.reply_text(Ashu.HELP_TEXT)
 
 
+@bot.on_message(filters.command(["myplan", "plan"]))
+async def myplan_handler(bot: Client, m: Message):
+    """Displays current subscription status, downloads used, and remaining free quota."""
+    user_id = m.from_user.id
+    is_adm = is_admin(user_id)
+    u = db.get_user(user_id, m.from_user.first_name or "", m.from_user.username or "")
+    is_pd = u.get("is_paid", False)
+    used = int(u.get("downloads_used", 0))
+
+    if is_adm:
+        plan_name = "👑 **Admin / Owner** (Unlimited Access)"
+        quota_text = "♾️ **Unlimited**"
+    elif is_pd:
+        plan_name = "⭐ **Paid / Premium Member**"
+        quota_text = "♾️ **Unlimited**"
+    else:
+        plan_name = "🆓 **Free Plan**"
+        remaining = max(0, FREE_LIMIT - used)
+        quota_text = f"`{used} / {FREE_LIMIT}` ({remaining} free downloads remaining)"
+
+    msg = (
+        f"👤 **Account Subscription Details**\n\n"
+        f"🆔 **User ID:** `{user_id}`\n"
+        f"📛 **Name:** {m.from_user.first_name}\n"
+        f"💎 **Plan:** {plan_name}\n"
+        f"📊 **Downloads:** {quota_text}\n"
+    )
+
+    if not (is_adm or is_pd):
+        msg += (
+            f"\n⚠️ *Free limit is {FREE_LIMIT} videos.*\n"
+            f"💳 **Want Unlimited Downloads?** Contact Admin to purchase Paid Membership!"
+        )
+
+    await m.reply_text(msg)
+
+
+# =========================================================================
+# Admin Management Commands
+# =========================================================================
+
+@bot.on_message(filters.command(["addpaid", "addpremium", "add"]))
+async def add_paid_handler(bot: Client, m: Message):
+    """Admin command: /addpaid <user_id> grants unlimited access."""
+    if not is_admin(m.from_user.id):
+        await m.reply_text("⛔ **You are not authorized to use admin commands.**")
+        return
+
+    parts = m.text.split()
+    if len(parts) < 2 or not parts[1].isdigit():
+        await m.reply_text("⚠️ **Usage:** `/addpaid <user_id>`\nExample: `/addpaid 123456789`")
+        return
+
+    target_id = int(parts[1])
+    db.add_paid_user(target_id)
+    await m.reply_text(f"✅ **User `{target_id}` has been granted Paid / Premium Membership!**")
+
+    # Notify the user directly if possible
+    try:
+        await bot.send_message(
+            chat_id=target_id,
+            text=(
+                "🎉 **Congratulations! Your account has been upgraded to Paid / Premium Membership!**\n\n"
+                "⚡ You now have **Unlimited Video & Batch Downloads** with full access to all features!"
+            )
+        )
+    except Exception:
+        pass
+
+
+@bot.on_message(filters.command(["rempaid", "rempremium", "remove"]))
+async def rem_paid_handler(bot: Client, m: Message):
+    """Admin command: /rempaid <user_id> removes paid membership."""
+    if not is_admin(m.from_user.id):
+        await m.reply_text("⛔ **You are not authorized to use admin commands.**")
+        return
+
+    parts = m.text.split()
+    if len(parts) < 2 or not parts[1].isdigit():
+        await m.reply_text("⚠️ **Usage:** `/rempaid <user_id>`\nExample: `/rempaid 123456789`")
+        return
+
+    target_id = int(parts[1])
+    db.remove_paid_user(target_id)
+    await m.reply_text(f"❌ **User `{target_id}` has been removed from Paid Membership.**")
+
+
+@bot.on_message(filters.command(["resetlimit", "reset"]))
+async def reset_limit_handler(bot: Client, m: Message):
+    """Admin command: /resetlimit <user_id> resets download count to 0."""
+    if not is_admin(m.from_user.id):
+        await m.reply_text("⛔ **You are not authorized to use admin commands.**")
+        return
+
+    parts = m.text.split()
+    if len(parts) < 2 or not parts[1].isdigit():
+        await m.reply_text("⚠️ **Usage:** `/resetlimit <user_id>`\nExample: `/resetlimit 123456789`")
+        return
+
+    target_id = int(parts[1])
+    db.reset_user_limit(target_id)
+    await m.reply_text(f"🔄 **User `{target_id}` download count has been reset to 0.**")
+
+
+@bot.on_message(filters.command(["status", "user"]))
+async def status_user_handler(bot: Client, m: Message):
+    """Admin command: /status <user_id> checks details of any user."""
+    if not is_admin(m.from_user.id):
+        await m.reply_text("⛔ **You are not authorized to use admin commands.**")
+        return
+
+    parts = m.text.split()
+    if len(parts) < 2 or not parts[1].isdigit():
+        await m.reply_text("⚠️ **Usage:** `/status <user_id>`")
+        return
+
+    target_id = int(parts[1])
+    u = db.get_user(target_id)
+    is_pd = u.get("is_paid", False)
+    used = u.get("downloads_used", 0)
+    status_str = "⭐ Paid Member" if is_pd else "🆓 Free User"
+
+    await m.reply_text(
+        f"📊 **User Details for `{target_id}`:**\n\n"
+        f"📛 **Name:** {u.get('first_name', 'N/A')}\n"
+        f"🔗 **Username:** @{u.get('username', 'N/A')}\n"
+        f"💎 **Plan:** {status_str}\n"
+        f"📥 **Downloads Used:** `{used} / {FREE_LIMIT}`\n"
+        f"🕒 **Last Active:** `{u.get('updated_at', 'N/A')}`"
+    )
+
+
+@bot.on_message(filters.command(["paidusers", "users"]))
+async def list_paid_users_handler(bot: Client, m: Message):
+    """Admin command: /paidusers lists all active paid members."""
+    if not is_admin(m.from_user.id):
+        await m.reply_text("⛔ **You are not authorized to use admin commands.**")
+        return
+
+    users = db.get_all_paid_users()
+    if not users:
+        await m.reply_text("📋 **No active paid users found in the database.**")
+        return
+
+    msg = f"🌟 **Total Paid Members ({len(users)}):**\n\n"
+    for idx, u in enumerate(users, 1):
+        name = u.get("first_name") or "User"
+        user_id = u["user_id"]
+        used = u["downloads_used"]
+        msg += f"{idx}. `{user_id}` — {name} (DLs: {used})\n"
+    await m.reply_text(msg)
+
+
 @bot.on_message(filters.command("stop"))
 async def restart_handler(_, m: Message):
     await m.reply_text("♦ **Bot is restarting...**", quote=True)
     os.execl(sys.executable, sys.executable, *sys.argv)
 
+
+# =========================================================================
+# Core Downloader & Video Processor
+# =========================================================================
 
 async def process_single_video(
     bot: Client,
@@ -103,8 +272,16 @@ async def process_single_video(
 ):
     """
     Core downloader & uploader for any single stream or video link:
-    Handles Classplus DRM/NDRM, PW, YouTube, VisionIAS, Careerwill, Drive, M3U8, MPD, MP4.
+    Enforces membership & free limits, and downloads Classplus DRM, PW, YouTube, etc.
     """
+    user_id = m.from_user.id
+
+    # 1. Check membership access
+    allowed, rem, msg = db.check_access(user_id, count=1)
+    if not allowed:
+        await m.reply_text(msg)
+        return
+
     status_msg = await m.reply_text("🔄 **Analyzing URL and stream configuration...**")
     
     clean_url, manual_keys = helper.extract_keys_from_url_string(raw_url)
@@ -176,7 +353,14 @@ async def process_single_video(
             ka = await helper.download(resolved_url, filename_base)
             await helper.send_doc(bot, m, caption_doc, ka, caption_doc, status_msg, 1, clean_name)
             await status_msg.delete(True)
-            await m.reply_text("✅ **Document Downloaded & Uploaded Successfully!**")
+            
+            # Increment downloads if free user
+            if not db.is_paid(user_id):
+                new_used = db.increment_downloads(user_id, 1)
+                rem_left = max(0, FREE_LIMIT - new_used)
+                await m.reply_text(f"✅ **Document Uploaded!**\n📊 **Free Quota:** `{new_used} / {FREE_LIMIT}` used ({rem_left} free downloads left).")
+            else:
+                await m.reply_text("✅ **Document Downloaded & Uploaded Successfully!**")
             return
         except Exception as e:
             await status_msg.edit(f"❌ **Document download failed:**\n`{str(e)}`")
@@ -226,7 +410,19 @@ async def process_single_video(
             res_file = await helper.download_video(resolved_url, cmd, filename_base)
 
         await helper.send_vid(bot, m, caption_video, res_file, thumb, filename_base, status_msg)
-        await m.reply_text("✅ **Successfully Downloaded and Uploaded!**")
+
+        # Increment downloads count for free users
+        if not db.is_paid(user_id):
+            new_used = db.increment_downloads(user_id, 1)
+            rem_left = max(0, FREE_LIMIT - new_used)
+            await m.reply_text(
+                f"✅ **Successfully Done!**\n\n"
+                f"📊 **Free Quota:** `{new_used} / {FREE_LIMIT}` used ({rem_left} free downloads left).\n"
+                f"💳 Upgrade to **Paid Membership** for unlimited downloads!"
+            )
+        else:
+            await m.reply_text("✅ **Successfully Done!**")
+
     except Exception as e:
         await m.reply_text(
             f"⚠️ **Downloading Interrupted:**\n`{str(e)}`\n\n"
@@ -238,6 +434,12 @@ async def process_single_video(
 @bot.on_message(filters.command(["cp", "classplus"]))
 async def classplus_wizard_handler(bot: Client, m: Message):
     """Interactive wizard specifically for Classplus streams and contentHashId."""
+    # Check permission first
+    allowed, rem, err = db.check_access(m.from_user.id)
+    if not allowed:
+        await m.reply_text(err)
+        return
+
     # Step 1: Token
     editable = await m.reply_text(
         "**⚡ ᴄʟᴀssᴘʟᴜs ᴠɪᴅᴇᴏ ᴅᴏᴡɴʟᴏᴀᴅᴇʀ ⚡**\n\n"
@@ -303,6 +505,12 @@ async def classplus_wizard_handler(bot: Client, m: Message):
 
 async def handle_direct_link(bot: Client, m: Message, raw_url: str):
     """Handles any direct URL pasted into chat automatically without command."""
+    # Check permission first
+    allowed, rem, err = db.check_access(m.from_user.id)
+    if not allowed:
+        await m.reply_text(err)
+        return
+
     clean_url, _ = helper.extract_keys_from_url_string(raw_url)
     
     # Check if token is required (Classplus or PW)
@@ -372,6 +580,12 @@ async def handle_direct_link(bot: Client, m: Message, raw_url: str):
 @bot.on_message(filters.command(["dl", "download"]))
 async def download_command_handler(bot: Client, m: Message):
     """Command /dl or /download <url>."""
+    # Check permission first
+    allowed, rem, err = db.check_access(m.from_user.id)
+    if not allowed:
+        await m.reply_text(err)
+        return
+
     parts = m.text.split(None, 1)
     if len(parts) > 1:
         raw_url = parts[1].strip()
@@ -387,6 +601,16 @@ async def download_command_handler(bot: Client, m: Message):
 
 async def handle_batch_txt(bot: Client, m: Message, file_path: str):
     """Processes a batch .txt file containing links and names."""
+    user_id = m.from_user.id
+
+    # Check permission first
+    allowed, rem, err = db.check_access(user_id)
+    if not allowed:
+        if os.path.isfile(file_path):
+            os.remove(file_path)
+        await m.reply_text(err)
+        return
+
     editable = await m.reply_text("🔍 **Analyzing .txt file...**")
 
     try:
@@ -407,9 +631,21 @@ async def handle_batch_txt(bot: Client, m: Message, file_path: str):
         await editable.edit("❌ **No valid links found in the .txt file!**")
         return
 
+    # Check free user quota against batch length
+    is_pd = db.is_paid(user_id)
+    if not is_pd:
+        if len(items) > rem:
+            await m.reply_text(
+                f"ℹ️ **Free User Quota Notice:**\n\n"
+                f"This file has **{len(items)} links**, but you have only **{rem} free downloads remaining** (out of {FREE_LIMIT}).\n"
+                f"The bot will download the first **{rem} videos**.\n\n"
+                f"💳 Upgrade to **Paid Membership** for unlimited downloads!"
+            )
+            items = items[:rem]
+
     # 1. Starting Index
     await editable.edit(
-        f"📋 **Found {len(items)} Links in .txt file!**\n\n"
+        f"📋 **Found {len(items)} Links to process!**\n\n"
         f"🔢 **Send the number from where you want to start downloading:**\n"
         f"*(Default is `1`)*"
     )
@@ -467,6 +703,17 @@ async def handle_batch_txt(bot: Client, m: Message, file_path: str):
     fail_count = 0
 
     for i in range(count - 1, len(items)):
+        # Check quota again before each download for free users
+        if not db.is_paid(user_id):
+            allowed_now, rem_now, err_now = db.check_access(user_id)
+            if not allowed_now:
+                await m.reply_text(
+                    f"⛔ **Free Limit Reached!**\n"
+                    f"You have reached your free limit of {FREE_LIMIT} videos.\n"
+                    f"Batch stopped. Contact Admin to purchase Paid Membership."
+                )
+                break
+
         raw_title, raw_link = items[i]
         clean_url, manual_keys = helper.extract_keys_from_url_string(raw_link)
         url = clean_url
@@ -511,7 +758,6 @@ async def handle_batch_txt(bot: Client, m: Message, file_path: str):
                     count += 1
                     continue
             else:
-                # Attempt signing without token (for public previews)
                 sign_res = sign_classplus_url(url, token=None)
                 if sign_res["success"]:
                     url = sign_res["url"]
@@ -545,6 +791,8 @@ async def handle_batch_txt(bot: Client, m: Message, file_path: str):
                 await bot.send_document(chat_id=m.chat.id, document=ka, caption=cc1)
                 count += 1
                 success_count += 1
+                if not db.is_paid(user_id):
+                    db.increment_downloads(user_id, 1)
                 if os.path.isfile(ka):
                     os.remove(ka)
                 await asyncio.sleep(1)
@@ -602,6 +850,11 @@ async def handle_batch_txt(bot: Client, m: Message, file_path: str):
             await helper.send_vid(bot, m, cc, res_file, thumb, name, prog)
             count += 1
             success_count += 1
+
+            # Increment downloads count for free users
+            if not db.is_paid(user_id):
+                db.increment_downloads(user_id, 1)
+
             await asyncio.sleep(1)
         except FloodWait as e:
             await asyncio.sleep(e.value)
@@ -627,6 +880,12 @@ async def handle_batch_txt(bot: Client, m: Message, file_path: str):
 @bot.on_message(filters.command(["upload"]))
 async def upload_command_handler(bot: Client, m: Message):
     """Command /upload asking user to send .txt file."""
+    # Check permission first
+    allowed, rem, err = db.check_access(m.from_user.id)
+    if not allowed:
+        await m.reply_text(err)
+        return
+
     editable = await m.reply_text("📂 **Please send your .txt file with video links:**")
     input_file: Message = await bot.listen(editable.chat.id)
     if not input_file.document or not input_file.document.file_name.endswith(".txt"):
@@ -645,7 +904,14 @@ async def auto_document_handler(bot: Client, m: Message):
     """Automatically detects when a user uploads a .txt file without needing /upload!"""
     if m.caption and m.caption.startswith("/"):
         return
+
     if m.document and m.document.file_name and m.document.file_name.lower().endswith(".txt"):
+        # Check permission first
+        allowed, rem, err = db.check_access(m.from_user.id)
+        if not allowed:
+            await m.reply_text(err)
+            return
+
         status_msg = await m.reply_text("📄 **Detected .txt batch file! Initializing batch downloader...**")
         x = await m.download()
         await status_msg.delete(True)
@@ -669,10 +935,9 @@ async def auto_link_handler(bot: Client, m: Message):
     if has_url or is_cp_hash:
         await handle_direct_link(bot, m, text)
     else:
-        # User sent a random text message
         await m.reply_text(
             "👋 **Hi! Send me any Video/Stream URL or upload a `.txt` file to start downloading!**\n\n"
-            "Use `/help` to see all supported platforms & formats."
+            "Use `/myplan` to check your membership status, or `/help` for instructions."
         )
 
 
@@ -692,6 +957,7 @@ if __name__ == "__main__":
        🚀 ULTIMATE VIDEO & STREAM DOWNLOADER BOT STARTED 🚀
        Supported: YouTube, Classplus DRM, PW, VisionIAS,
                   Careerwill, M3U8, MPD, MP4, Batch .txt
+       Auth: Built-in 5 Free Downloads limit + Paid Tier
     ========================================================
     """)
 

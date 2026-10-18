@@ -12,10 +12,17 @@ I can download and stream almost **ANY** video or stream link, including:
 2️⃣ **Send a .txt File:** Send any text file to start batch downloading.
 3️⃣ `/upload` - Batch downloader wizard.
 4️⃣ `/cp` or `/classplus` - Classplus DRM/NDRM wizard.
-5️⃣ `/help` - View complete guide and examples.
-6️⃣ `/stop` - Cancel or restart bot."""
+5️⃣ `/myplan` - Check your account status & remaining free limit.
+6️⃣ `/help` - View complete guide and examples.
+7️⃣ `/stop` - Cancel or restart bot."""
 
     HELP_TEXT = """📖 **ᴜʟᴛɪᴍᴀᴛᴇ ᴅᴏᴡɴʟᴏᴀᴅᴇʀ ɢᴜɪᴅᴇ**
+
+🔹 **Free vs Paid Membership:**
+• **Free Users:** Get **5 free video downloads**.
+• **Paid Members:** Enjoy **Unlimited downloads** with no limits!
+• Check your membership status anytime using `/myplan`.
+• Contact Admin to purchase Paid Membership.
 
 🔹 **Direct Link Download:**
 Just send any video URL directly in chat! Supported:
@@ -32,7 +39,6 @@ You can send a `.txt` file with lines formatted as:
 `Title 1 : https://link1.m3u8`
 `Title 2 : https://link2.mpd`
 `https://link3.mp4`
-The bot will ask for starting index, quality, caption, and optional token/thumbnail!
 
 🔹 **Classplus DRM:**
 Use `/cp` or send a Classplus link. Provide your `x-access-token` (or `no` if public). Decryption keys are derived automatically using Widevine CDM.
