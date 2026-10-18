@@ -31,7 +31,15 @@ from pyromod import listen
 from subprocess import getstatusoutput
 
 from pyrogram import Client, filters
-from pyrogram.types import Message, InlineKeyboardButton, InlineKeyboardMarkup
+from pyrogram.types import (
+    Message,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    BotCommand,
+    BotCommandScopeDefault,
+    BotCommandScopeChat,
+    CallbackQuery
+)
 from pyrogram.errors import FloodWait
 from style import Ashu
 from classplus import is_classplus_url, sign_classplus_url, extract_content_id
@@ -49,6 +57,49 @@ bot = Client(
     api_hash=API_HASH,
     bot_token=BOT_TOKEN
 )
+
+# Telegram Bot Command definitions
+USER_BOT_COMMANDS = [
+    BotCommand("start", "Start the bot & check status"),
+    BotCommand("myplan", "Check subscription & free quota"),
+    BotCommand("dl", "Download single video/stream URL"),
+    BotCommand("upload", "Batch download from .txt file"),
+    BotCommand("cp", "Classplus DRM downloader"),
+    BotCommand("help", "Help guide & supported sites"),
+]
+
+ADMIN_BOT_COMMANDS = [
+    BotCommand("start", "Start bot & control panel"),
+    BotCommand("addpaid", "Add paid user: /addpaid <id> [days]"),
+    BotCommand("rempaid", "Remove paid user: /rempaid <id>"),
+    BotCommand("resetlimit", "Reset download limit: /resetlimit <id>"),
+    BotCommand("status", "Inspect user details: /status <id>"),
+    BotCommand("paidusers", "List all active paid members"),
+    BotCommand("stop", "Restart bot process"),
+    BotCommand("myplan", "Check account plan"),
+    BotCommand("dl", "Download single video/stream"),
+    BotCommand("upload", "Batch download from .txt"),
+    BotCommand("cp", "Classplus DRM downloader"),
+    BotCommand("help", "Help guide & instructions"),
+]
+
+
+async def setup_bot_commands():
+    """Configures Telegram Bot Command Menu prompt: User commands for regular users, All commands for admins."""
+    try:
+        await bot.set_bot_commands(USER_BOT_COMMANDS, scope=BotCommandScopeDefault())
+        logger.info("[Commands] Default user commands configured.")
+    except Exception as e:
+        logger.warning(f"Could not set default user commands: {e}")
+
+    for admin_id in ADMINS:
+        if admin_id:
+            try:
+                await bot.set_bot_commands(ADMIN_BOT_COMMANDS, scope=BotCommandScopeChat(chat_id=admin_id))
+                logger.info(f"[Commands] Admin commands configured for ID {admin_id}")
+            except Exception as e:
+                logger.debug(f"Could not set admin commands for {admin_id}: {e}")
+
 
 # Define aiohttp routes for 24/7 web service & Render health check
 routes = web.RouteTableDef()
@@ -73,28 +124,137 @@ async def web_server():
 
 @bot.on_message(filters.command(["start"]))
 async def start_handler(bot: Client, m: Message):
+    user_id = m.from_user.id
+    is_adm = is_admin(user_id)
+
     # Register/update user in database
     db.get_user(
-        user_id=m.from_user.id,
+        user_id=user_id,
         first_name=m.from_user.first_name or "",
         username=m.from_user.username or ""
     )
-    keyboard = InlineKeyboardMarkup([
-        [
-            InlineKeyboardButton("⚡ Classplus (/cp)", callback_data="cp_help"),
-            InlineKeyboardButton("📑 Batch (.txt)", callback_data="batch_help")
-        ],
-        [
-            InlineKeyboardButton("💎 My Plan (/myplan)", callback_data="my_plan"),
-            InlineKeyboardButton("📖 Help & Guide", callback_data="full_help")
-        ]
-    ])
-    await m.reply_text(Ashu.START_TEXT, reply_markup=keyboard)
+
+    if is_adm:
+        # Dynamically set admin menu for this admin chat in case they just launched bot
+        try:
+            await bot.set_bot_commands(ADMIN_BOT_COMMANDS, scope=BotCommandScopeChat(chat_id=user_id))
+        except Exception:
+            pass
+
+        keyboard = InlineKeyboardMarkup([
+            [
+                InlineKeyboardButton("⚡ Classplus (/cp)", callback_data="cp_help"),
+                InlineKeyboardButton("📑 Batch (.txt)", callback_data="batch_help")
+            ],
+            [
+                InlineKeyboardButton("💎 My Plan (/myplan)", callback_data="my_plan"),
+                InlineKeyboardButton("📖 Help & Guide", callback_data="full_help")
+            ],
+            [
+                InlineKeyboardButton("👑 Paid Members (/paidusers)", callback_data="admin_paidusers"),
+                InlineKeyboardButton("🛡️ Admin Commands", callback_data="admin_help")
+            ]
+        ])
+        await m.reply_text(Ashu.ADMIN_START_TEXT, reply_markup=keyboard)
+    else:
+        keyboard = InlineKeyboardMarkup([
+            [
+                InlineKeyboardButton("⚡ Classplus (/cp)", callback_data="cp_help"),
+                InlineKeyboardButton("📑 Batch (.txt)", callback_data="batch_help")
+            ],
+            [
+                InlineKeyboardButton("💎 My Plan (/myplan)", callback_data="my_plan"),
+                InlineKeyboardButton("📖 Help & Guide", callback_data="full_help")
+            ]
+        ])
+        await m.reply_text(Ashu.START_TEXT, reply_markup=keyboard)
 
 
 @bot.on_message(filters.command(["help"]))
 async def help_handler(bot: Client, m: Message):
-    await m.reply_text(Ashu.HELP_TEXT)
+    if is_admin(m.from_user.id):
+        await m.reply_text(Ashu.ADMIN_HELP_TEXT)
+    else:
+        await m.reply_text(Ashu.USER_HELP_TEXT)
+
+
+@bot.on_callback_query()
+async def callback_handler(bot: Client, query: CallbackQuery):
+    data = query.data
+    user_id = query.from_user.id
+    is_adm = is_admin(user_id)
+
+    if data == "cp_help":
+        await query.answer()
+        await query.message.reply_text(
+            "⚡ **Classplus Video Downloader (/cp)**\n\n"
+            "• Use `/cp` command to launch the Classplus downloader.\n"
+            "• Enter your `x-access-token` (or send `no` if course/video is public).\n"
+            "• Provide any Classplus video link or `contentHashId`.\n"
+            "• The bot decrypts Widevine DRM automatically and uploads the video!"
+        )
+    elif data == "batch_help":
+        await query.answer()
+        await query.message.reply_text(
+            "📑 **Batch .txt Downloader (/upload)**\n\n"
+            "• Use `/upload` or directly send a `.txt` file into this chat.\n"
+            "• Supported line formats in your `.txt` file:\n"
+            "  `Title 1 : https://link1.m3u8`\n"
+            "  `Title 2 : https://link2.mpd`\n"
+            "  `https://link3.mp4`\n"
+            "• Bot will sequentially download and upload every video to Telegram!"
+        )
+    elif data == "my_plan":
+        await query.answer()
+        u = db.get_user(user_id)
+        is_pd = u.get("is_paid", False)
+        used = int(u.get("downloads_used", 0))
+        if is_adm:
+            txt = "👑 **Plan:** Admin / Owner (Unlimited Access)\n⏳ **Validity:** Permanent (Lifetime)"
+        elif is_pd:
+            _, exp_t, _ = db.get_expiry_info(u.get("expiry_date", ""))
+            txt = f"⭐ **Plan:** Paid / Premium Member\n⏳ **Validity:** {exp_t}\n📊 **Downloads:** Unlimited"
+        else:
+            rem = max(0, FREE_LIMIT - used)
+            txt = f"🆓 **Plan:** Free Tier\n📊 **Used:** `{used} / {FREE_LIMIT}` ({rem} free downloads left)\n💳 Contact Admin for Unlimited Membership!"
+        await query.message.reply_text(f"👤 **Account Status**\n\n🆔 User ID: `{user_id}`\n{txt}")
+    elif data == "full_help":
+        await query.answer()
+        if is_adm:
+            await query.message.reply_text(Ashu.ADMIN_HELP_TEXT)
+        else:
+            await query.message.reply_text(Ashu.USER_HELP_TEXT)
+    elif data == "admin_paidusers":
+        if not is_adm:
+            await query.answer("⛔ Admin only!", show_alert=True)
+            return
+        await query.answer()
+        users = db.get_all_paid_users()
+        if not users:
+            await query.message.reply_text("📋 **No active paid users in database.**")
+            return
+        lines = ["👑 **Active Paid Members:**\n"]
+        for u in users:
+            _, exp_t, _ = db.get_expiry_info(u.get("expiry_date", ""))
+            lines.append(f"• `{u['user_id']}` (@{u.get('username') or 'N/A'}) - {exp_t}")
+        await query.message.reply_text("\n".join(lines))
+    elif data == "admin_help":
+        if not is_adm:
+            await query.answer("⛔ Admin only!", show_alert=True)
+            return
+        await query.answer()
+        await query.message.reply_text(
+            "👑 **Admin Control Commands:**\n\n"
+            "• `/addpaid <user_id> [days]` - Grant paid membership (e.g. `/addpaid 123456789 30`)\n"
+            "• `/rempaid <user_id>` - Remove paid membership\n"
+            "• `/resetlimit <user_id>` - Reset user download counter back to 0\n"
+            "• `/status <user_id>` - Inspect user stats & expiry date\n"
+            "• `/paidusers` - View all active paid members\n"
+            "• `/stop` - Restart the bot process\n\n"
+            "💡 *Tip: You can also reply to any user's message with `/addpaid 30` or `/status`!*"
+        )
+    else:
+        await query.answer()
 
 
 @bot.on_message(filters.command(["myplan", "plan"]))
@@ -108,12 +268,16 @@ async def myplan_handler(bot: Client, m: Message):
 
     if is_adm:
         plan_name = "👑 **Admin / Owner** (Unlimited Access)"
+        validity_text = "♾️ **Permanent (Lifetime)**"
         quota_text = "♾️ **Unlimited**"
     elif is_pd:
         plan_name = "⭐ **Paid / Premium Member**"
+        _, exp_text, _ = db.get_expiry_info(u.get("expiry_date", ""))
+        validity_text = exp_text
         quota_text = "♾️ **Unlimited**"
     else:
         plan_name = "🆓 **Free Plan**"
+        validity_text = "N/A"
         remaining = max(0, FREE_LIMIT - used)
         quota_text = f"`{used} / {FREE_LIMIT}` ({remaining} free downloads remaining)"
 
@@ -122,6 +286,7 @@ async def myplan_handler(bot: Client, m: Message):
         f"🆔 **User ID:** `{user_id}`\n"
         f"📛 **Name:** {m.from_user.first_name}\n"
         f"💎 **Plan:** {plan_name}\n"
+        f"⏳ **Validity:** {validity_text}\n"
         f"📊 **Downloads:** {quota_text}\n"
     )
 
@@ -138,33 +303,83 @@ async def myplan_handler(bot: Client, m: Message):
 # Admin Management Commands
 # =========================================================================
 
+def clean_num_arg(val: str) -> str:
+    """Strips brackets, braces, and non-digit wrappers like {123}, (30), <123>, @username, 30days."""
+    if not val:
+        return ""
+    cleaned = val.strip().strip("{}()[]<>,@:; \t\n")
+    for suffix in ["days", "day", "d"]:
+        if cleaned.lower().endswith(suffix) and len(cleaned) > len(suffix):
+            cleaned = cleaned[:-len(suffix)].strip()
+            break
+    return cleaned
+
+
 @bot.on_message(filters.command(["addpaid", "addpremium", "add"]))
 async def add_paid_handler(bot: Client, m: Message):
-    """Admin command: /addpaid <user_id> grants unlimited access."""
+    """Admin command: /addpaid {user tg id} (days count numeric) or reply to user with /addpaid [days]"""
     if not is_admin(m.from_user.id):
         await m.reply_text("⛔ **You are not authorized to use admin commands.**")
         return
 
     parts = m.text.split()
-    if len(parts) < 2 or not parts[1].isdigit():
-        await m.reply_text("⚠️ **Usage:** `/addpaid <user_id>`\nExample: `/addpaid 123456789`")
+    target_id = None
+    days = 30
+
+    if m.reply_to_message and m.reply_to_message.from_user:
+        target_id = m.reply_to_message.from_user.id
+        if len(parts) >= 2:
+            clean_days = clean_num_arg(parts[1])
+            if clean_days.isdigit():
+                days = int(clean_days)
+    else:
+        if len(parts) >= 2:
+            clean_id = clean_num_arg(parts[1])
+            if clean_id.isdigit():
+                target_id = int(clean_id)
+            if len(parts) >= 3:
+                clean_days = clean_num_arg(parts[2])
+                if clean_days.isdigit():
+                    days = int(clean_days)
+
+    if not target_id:
+        await m.reply_text(
+            "⚠️ **Usage:** `/addpaid {user tg id} (days count numeric)`\n\n"
+            "📌 **Examples:**\n"
+            "• `/addpaid 123456789 30` *(For 30 Days)*\n"
+            "• `/addpaid 123456789 7` *(For 7 Days)*\n"
+            "• `/addpaid 123456789 365` *(For 1 Year)*\n"
+            "• `/addpaid 123456789` *(Default: 30 Days)*\n"
+            "• Or **reply to any user's message:** `/addpaid 30`"
+        )
         return
 
-    target_id = int(parts[1])
-    db.add_paid_user(target_id)
-    await m.reply_text(f"✅ **User `{target_id}` has been granted Paid / Premium Membership!**")
-
-    # Notify the user directly if possible
-    try:
-        await bot.send_message(
-            chat_id=target_id,
-            text=(
-                "🎉 **Congratulations! Your account has been upgraded to Paid / Premium Membership!**\n\n"
-                "⚡ You now have **Unlimited Video & Batch Downloads** with full access to all features!"
-            )
+    days = max(1, days)
+    success, expiry_str = db.add_paid_user(target_id, days=days)
+    if success:
+        await m.reply_text(
+            f"✅ **Paid Membership Activated!**\n\n"
+            f"👤 **User ID:** `{target_id}`\n"
+            f"⏳ **Duration Added:** `{days} Days`\n"
+            f"📅 **Expiry Date:** `{expiry_str} UTC`\n"
+            f"⚡ **Status:** Unlimited Downloads Allowed"
         )
-    except Exception:
-        pass
+
+        # Notify the user directly if possible
+        try:
+            await bot.send_message(
+                chat_id=target_id,
+                text=(
+                    f"🎉 **Congratulations! Your account has been upgraded to Paid Membership!**\n\n"
+                    f"⏳ **Validity Added:** `{days} Days`\n"
+                    f"📅 **Valid Until:** `{expiry_str} UTC`\n"
+                    f"⚡ You now have **Unlimited Video & Batch Downloads**!"
+                )
+            )
+        except Exception:
+            pass
+    else:
+        await m.reply_text("❌ **Failed to update user status.**")
 
 
 @bot.on_message(filters.command(["rempaid", "rempremium", "remove"]))
@@ -175,11 +390,18 @@ async def rem_paid_handler(bot: Client, m: Message):
         return
 
     parts = m.text.split()
-    if len(parts) < 2 or not parts[1].isdigit():
-        await m.reply_text("⚠️ **Usage:** `/rempaid <user_id>`\nExample: `/rempaid 123456789`")
+    target_id = None
+    if m.reply_to_message and m.reply_to_message.from_user:
+        target_id = m.reply_to_message.from_user.id
+    elif len(parts) >= 2:
+        clean_id = clean_num_arg(parts[1])
+        if clean_id.isdigit():
+            target_id = int(clean_id)
+
+    if not target_id:
+        await m.reply_text("⚠️ **Usage:** `/rempaid <user_id>`\nExample: `/rempaid 123456789` (or reply with `/rempaid`)")
         return
 
-    target_id = int(parts[1])
     db.remove_paid_user(target_id)
     await m.reply_text(f"❌ **User `{target_id}` has been removed from Paid Membership.**")
 
@@ -192,38 +414,59 @@ async def reset_limit_handler(bot: Client, m: Message):
         return
 
     parts = m.text.split()
-    if len(parts) < 2 or not parts[1].isdigit():
-        await m.reply_text("⚠️ **Usage:** `/resetlimit <user_id>`\nExample: `/resetlimit 123456789`")
+    target_id = None
+    if m.reply_to_message and m.reply_to_message.from_user:
+        target_id = m.reply_to_message.from_user.id
+    elif len(parts) >= 2:
+        clean_id = clean_num_arg(parts[1])
+        if clean_id.isdigit():
+            target_id = int(clean_id)
+
+    if not target_id:
+        await m.reply_text("⚠️ **Usage:** `/resetlimit <user_id>`\nExample: `/resetlimit 123456789` (or reply with `/resetlimit`)")
         return
 
-    target_id = int(parts[1])
     db.reset_user_limit(target_id)
     await m.reply_text(f"🔄 **User `{target_id}` download count has been reset to 0.**")
 
 
 @bot.on_message(filters.command(["status", "user"]))
 async def status_user_handler(bot: Client, m: Message):
-    """Admin command: /status <user_id> checks details of any user."""
+    """Admin command: /status <user_id> checks details and validity of any user."""
     if not is_admin(m.from_user.id):
         await m.reply_text("⛔ **You are not authorized to use admin commands.**")
         return
 
     parts = m.text.split()
-    if len(parts) < 2 or not parts[1].isdigit():
-        await m.reply_text("⚠️ **Usage:** `/status <user_id>`")
+    target_id = None
+    if m.reply_to_message and m.reply_to_message.from_user:
+        target_id = m.reply_to_message.from_user.id
+    elif len(parts) >= 2:
+        clean_id = clean_num_arg(parts[1])
+        if clean_id.isdigit():
+            target_id = int(clean_id)
+
+    if not target_id:
+        await m.reply_text("⚠️ **Usage:** `/status <user_id>` (or reply to user with `/status`)")
         return
 
-    target_id = int(parts[1])
     u = db.get_user(target_id)
     is_pd = u.get("is_paid", False)
     used = u.get("downloads_used", 0)
     status_str = "⭐ Paid Member" if is_pd else "🆓 Free User"
+
+    if is_pd:
+        _, exp_text, _ = db.get_expiry_info(u.get("expiry_date", ""))
+        validity_line = f"⏳ **Validity:** {exp_text}\n"
+    else:
+        validity_line = "⏳ **Validity:** Free Tier\n"
 
     await m.reply_text(
         f"📊 **User Details for `{target_id}`:**\n\n"
         f"📛 **Name:** {u.get('first_name', 'N/A')}\n"
         f"🔗 **Username:** @{u.get('username', 'N/A')}\n"
         f"💎 **Plan:** {status_str}\n"
+        f"{validity_line}"
         f"📥 **Downloads Used:** `{used} / {FREE_LIMIT}`\n"
         f"🕒 **Last Active:** `{u.get('updated_at', 'N/A')}`"
     )
@@ -231,7 +474,7 @@ async def status_user_handler(bot: Client, m: Message):
 
 @bot.on_message(filters.command(["paidusers", "users"]))
 async def list_paid_users_handler(bot: Client, m: Message):
-    """Admin command: /paidusers lists all active paid members."""
+    """Admin command: /paidusers lists all active paid members with expiry."""
     if not is_admin(m.from_user.id):
         await m.reply_text("⛔ **You are not authorized to use admin commands.**")
         return
@@ -241,12 +484,13 @@ async def list_paid_users_handler(bot: Client, m: Message):
         await m.reply_text("📋 **No active paid users found in the database.**")
         return
 
-    msg = f"🌟 **Total Paid Members ({len(users)}):**\n\n"
+    msg = f"🌟 **Total Active Paid Members ({len(users)}):**\n\n"
     for idx, u in enumerate(users, 1):
         name = u.get("first_name") or "User"
         user_id = u["user_id"]
         used = u["downloads_used"]
-        msg += f"{idx}. `{user_id}` — {name} (DLs: {used})\n"
+        _, exp_text, days_left = db.get_expiry_info(u.get("expiry_date", ""))
+        msg += f"{idx}. `{user_id}` — {name} | DLs: `{used}` | Left: `{days_left}d`\n"
     await m.reply_text(msg)
 
 
@@ -964,6 +1208,7 @@ if __name__ == "__main__":
     async def start_bot():
         await bot.start()
         print("[Telegram Bot] Connected to Telegram API successfully!")
+        await setup_bot_commands()
 
     async def start_web():
         await main()

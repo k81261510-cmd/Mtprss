@@ -23,7 +23,7 @@ A high-performance Telegram Video Leech & DRM Decryption Bot built with **Pyrogr
 
 ## 🤖 Bot Commands
 
-### 👤 User Commands
+### 👤 User Commands (Visible to all users)
 | Command | Description |
 | :--- | :--- |
 | `/start` | Start the bot and view available options. |
@@ -32,16 +32,16 @@ A high-performance Telegram Video Leech & DRM Decryption Bot built with **Pyrogr
 | `/dl` or `/download` | Direct single-link download (or just paste link directly in chat). |
 | `/upload` | Start batch download from a `.txt` file (or just send .txt file). |
 | `/cp` or `/classplus` | Direct Classplus video download with Token & `contentHashId` / URL. |
-| `/stop` | Restart the bot process. |
 
-### 👑 Admin Commands
+### 👑 Admin Commands (Visible ONLY to Admins & Owner)
 | Command | Description | Example |
 | :--- | :--- | :--- |
-| `/addpaid <user_id>` | Grant unlimited Paid Membership to a user | `/addpaid 123456789` |
+| `/addpaid <user_id> [days]` | Grant Paid Membership for N days (Default: 30) | `/addpaid 123456789 30` |
 | `/rempaid <user_id>` | Remove Paid Membership from a user | `/rempaid 123456789` |
 | `/resetlimit <user_id>` | Reset user's downloaded count back to 0 | `/resetlimit 123456789` |
 | `/status <user_id>` | Inspect any user's membership and download stats | `/status 123456789` |
 | `/paidusers` | List all active paid members | `/paidusers` |
+| `/stop` | Restart the bot process | `/stop` |
 
 ---
 

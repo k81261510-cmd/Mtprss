@@ -1,5 +1,6 @@
 class Ashu(object):
   
+    # User-facing welcome text (Only user commands)
     START_TEXT = """✨ **ᴡᴇʟᴄᴏᴍᴇ ᴛᴏ ᴜʟᴛɪᴍᴀᴛᴇ ᴠɪᴅᴇᴏ ᴅᴏᴡɴʟᴏᴀᴅᴇʀ ʙᴏᴛ** ✨
 
 I can download and stream almost **ANY** video or stream link, including:
@@ -7,16 +8,50 @@ I can download and stream almost **ANY** video or stream link, including:
 📚 **EdTech Platforms:** Classplus (DRM & Non-DRM), PhysicsWallah (PW), Careerwill, VisionIAS, AppX
 📑 **Batch Downloads:** Process 100+ links sequentially from any `.txt` file!
 
-✦ **How to Use:**
-1️⃣ **Send a Link Directly:** Just paste any URL into chat!
-2️⃣ **Send a .txt File:** Send any text file to start batch downloading.
-3️⃣ `/upload` - Batch downloader wizard.
-4️⃣ `/cp` or `/classplus` - Classplus DRM/NDRM wizard.
-5️⃣ `/myplan` - Check your account status & remaining free limit.
-6️⃣ `/help` - View complete guide and examples.
-7️⃣ `/stop` - Cancel or restart bot."""
+✦ **Available Commands:**
+• `/myplan` - Check subscription status & remaining downloads
+• `/dl` - Single video / stream downloader
+• `/upload` - Batch download wizard from `.txt`
+• `/cp` - Classplus DRM/Non-DRM downloader
+• `/help` - Complete guide & instructions
 
+✦ **Quick Usage:**
+1️⃣ **Direct URL:** Just paste any video link into chat!
+2️⃣ **Batch .txt:** Upload any text file to start downloading."""
+
+    # Admin-facing welcome text (Shows User Commands + Full Admin Control Panel)
+    ADMIN_START_TEXT = """✨ **ᴡᴇʟᴄᴏᴍᴇ ᴛᴏ ᴜʟᴛɪᴍᴀᴛᴇ ᴠɪᴅᴇᴏ ᴅᴏᴡɴʟᴏᴀᴅᴇʀ ʙᴏᴛ** ✨
+👑 **Logged in as:** `ADMIN / OWNER`
+
+I can download and stream almost **ANY** video or stream link:
+🎬 **Social & Direct:** YouTube, M3U8, MPD (DASH), Direct MP4/MKV, Google Drive
+📚 **EdTech Platforms:** Classplus DRM, PhysicsWallah, Careerwill, VisionIAS
+📑 **Batch Downloads:** Process 100+ links sequentially from `.txt`!
+
+✦ **User Commands:**
+• `/myplan` - Subscription & download stats
+• `/dl` - Single link downloader
+• `/upload` - Batch `.txt` downloader
+• `/cp` - Classplus DRM wizard
+• `/help` - Help guide
+
+👑 **Admin Control Panel:**
+• `/addpaid <user_id> [days]` - Grant paid membership (e.g. `/addpaid 123456789 30`)
+• `/rempaid <user_id>` - Remove paid membership
+• `/resetlimit <user_id>` - Reset user download count back to 0
+• `/status <user_id>` - Inspect user subscription & activity
+• `/paidusers` - View all active paid members
+• `/stop` - Restart the bot process"""
+
+    # User Help Text
     HELP_TEXT = """📖 **ᴜʟᴛɪᴍᴀᴛᴇ ᴅᴏᴡɴʟᴏᴀᴅᴇʀ ɢᴜɪᴅᴇ**
+
+🔹 **Commands Available:**
+• `/myplan` - Check your membership plan & downloads quota
+• `/dl` - Download a single video / stream link
+• `/upload` - Batch download links from a `.txt` file
+• `/cp` - Classplus DRM/NDRM video downloader
+• `/help` - Show this guide
 
 🔹 **Free vs Paid Membership:**
 • **Free Users:** Get **5 free video downloads**.
@@ -47,6 +82,19 @@ Use `/cp` or send a Classplus link. Provide your `x-access-token` (or `no` if pu
 If you already have Widevine keys, you can send:
 `https://.../manifest.mpd * <kid>:<key>`
 or `https://.../manifest.mpd --key <kid>:<key>`"""
+
+    USER_HELP_TEXT = HELP_TEXT
+
+    # Admin Help Text with Admin Table appended
+    ADMIN_HELP_TEXT = HELP_TEXT + """
+
+👑 **ADMIN COMMANDS REFERENCE:**
+• `/addpaid <user_id> [days]` - Add paid access (e.g. `/addpaid 123456789 30`)
+• `/rempaid <user_id>` - Remove paid membership
+• `/resetlimit <user_id>` - Reset user download count back to 0
+• `/status <user_id>` - Check any user's stats & expiry date
+• `/paidusers` - List all active paid members
+• `/stop` - Restart the bot process"""
 
     Q1_TEXT = """<b>
 ❏ sᴇɴᴅ ǫᴜᴀʟɪᴛʏ ʏᴏᴜ ᴡᴀɴᴛ

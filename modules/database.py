@@ -1,8 +1,7 @@
 import os
-import json
 import sqlite3
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from vars import FREE_LIMIT, is_admin
 
 logger = logging.getLogger("database")
@@ -17,7 +16,7 @@ def get_connection():
 
 
 def init_db():
-    """Initializes local SQLite database for persistent user records."""
+    """Initializes local SQLite database and migrates schema if needed."""
     try:
         conn = get_connection()
         cursor = conn.cursor()
@@ -28,10 +27,19 @@ def init_db():
                 downloads_used INTEGER DEFAULT 0,
                 first_name TEXT DEFAULT '',
                 username TEXT DEFAULT '',
+                expiry_date TEXT DEFAULT '',
                 updated_at TEXT
             )
         """)
         conn.commit()
+
+        # Check if expiry_date column exists (schema migration)
+        cursor.execute("PRAGMA table_info(users)")
+        columns = [row[1] for row in cursor.fetchall()]
+        if "expiry_date" not in columns:
+            cursor.execute("ALTER TABLE users ADD COLUMN expiry_date TEXT DEFAULT ''")
+            conn.commit()
+
         conn.close()
     except Exception as e:
         logger.error(f"Error initializing database: {e}")
@@ -41,41 +49,79 @@ def init_db():
 init_db()
 
 
+def get_expiry_info(expiry_str: str) -> tuple[bool, str, int]:
+    """
+    Returns (is_active: bool, formatted_string: str, days_left: int).
+    """
+    if not expiry_str:
+        return True, "Permanent (Lifetime)", 99999
+    try:
+        exp_dt = datetime.strptime(expiry_str, "%Y-%m-%d %H:%M:%S")
+        diff = exp_dt - datetime.utcnow()
+        if diff.total_seconds() <= 0:
+            return False, "Expired", 0
+        days = diff.days
+        hours = int(diff.seconds / 3600)
+        return True, f"`{days} days, {hours} hours left` (Till `{expiry_str}` UTC)", days
+    except Exception:
+        return True, expiry_str, 0
+
+
 def get_user(user_id: int, first_name: str = "", username: str = "") -> dict:
-    """Retrieves user data or creates a new entry if not exists."""
+    """Retrieves user data, automatically checks expiry, or creates a new entry."""
     user_id = int(user_id)
     try:
         conn = get_connection()
         cursor = conn.cursor()
         cursor.execute(
-            "SELECT is_paid, downloads_used, first_name, username, updated_at FROM users WHERE user_id = ?",
+            "SELECT is_paid, downloads_used, first_name, username, expiry_date, updated_at FROM users WHERE user_id = ?",
             (user_id,)
         )
         row = cursor.fetchone()
 
         if row:
-            # Update names if changed
+            is_paid_val = bool(row[0])
+            downloads_used = int(row[1])
+            f_name = row[2] or first_name
+            u_name = row[3] or username
+            expiry_str = row[4] or ""
+            updated_at = row[5]
+
+            # Check if membership has expired
+            if is_paid_val and expiry_str:
+                try:
+                    exp_dt = datetime.strptime(expiry_str, "%Y-%m-%d %H:%M:%S")
+                    if datetime.utcnow() > exp_dt:
+                        is_paid_val = False
+                        cursor.execute("UPDATE users SET is_paid = 0 WHERE user_id = ?", (user_id,))
+                        conn.commit()
+                except Exception:
+                    pass
+
+            # Update names if passed
             if first_name or username:
                 cursor.execute(
                     "UPDATE users SET first_name = COALESCE(NULLIF(?, ''), first_name), username = COALESCE(NULLIF(?, ''), username) WHERE user_id = ?",
                     (first_name, username, user_id)
                 )
                 conn.commit()
+
             conn.close()
             return {
                 "user_id": user_id,
-                "is_paid": bool(row[0]),
-                "downloads_used": int(row[1]),
-                "first_name": row[2] or first_name,
-                "username": row[3] or username,
-                "updated_at": row[4]
+                "is_paid": is_paid_val,
+                "downloads_used": downloads_used,
+                "first_name": f_name,
+                "username": u_name,
+                "expiry_date": expiry_str,
+                "updated_at": updated_at
             }
 
         # New user
         now_str = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
         cursor.execute("""
-            INSERT INTO users (user_id, is_paid, downloads_used, first_name, username, updated_at)
-            VALUES (?, 0, 0, ?, ?, ?)
+            INSERT INTO users (user_id, is_paid, downloads_used, first_name, username, expiry_date, updated_at)
+            VALUES (?, 0, 0, ?, ?, '', ?)
         """, (user_id, first_name, username, now_str))
         conn.commit()
         conn.close()
@@ -86,6 +132,7 @@ def get_user(user_id: int, first_name: str = "", username: str = "") -> dict:
             "downloads_used": 0,
             "first_name": first_name,
             "username": username,
+            "expiry_date": "",
             "updated_at": now_str
         }
     except Exception as e:
@@ -96,12 +143,13 @@ def get_user(user_id: int, first_name: str = "", username: str = "") -> dict:
             "downloads_used": 0,
             "first_name": first_name,
             "username": username,
+            "expiry_date": "",
             "updated_at": ""
         }
 
 
 def is_paid(user_id: int) -> bool:
-    """Checks if a user is admin or has paid membership."""
+    """Checks if a user is admin or has an active unexpired paid membership."""
     user_id = int(user_id)
     if is_admin(user_id):
         return True
@@ -139,26 +187,48 @@ def increment_downloads(user_id: int, count: int = 1) -> int:
         return count
 
 
-def add_paid_user(user_id: int) -> bool:
-    """Grants paid/premium membership to a user."""
+def add_paid_user(user_id: int, days: int = 30) -> tuple[bool, str]:
+    """
+    Grants paid/premium membership to a user for specified number of days.
+    If user already has active time remaining, the days are stacked onto current expiry.
+    Returns (success: bool, expiry_date_str: str).
+    """
     user_id = int(user_id)
-    now_str = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
+    days = int(days) if days > 0 else 30
+    now = datetime.utcnow()
+
+    base_dt = now
     try:
         conn = get_connection()
         cursor = conn.cursor()
+        cursor.execute("SELECT is_paid, expiry_date FROM users WHERE user_id = ?", (user_id,))
+        row = cursor.fetchone()
+        if row and row[0] and row[1]:
+            try:
+                curr_exp = datetime.strptime(row[1], "%Y-%m-%d %H:%M:%S")
+                if curr_exp > now:
+                    base_dt = curr_exp
+            except Exception:
+                pass
+
+        expiry = base_dt + timedelta(days=days)
+        expiry_str = expiry.strftime("%Y-%m-%d %H:%M:%S")
+        now_str = now.strftime("%Y-%m-%d %H:%M:%S")
+
         cursor.execute("""
-            INSERT INTO users (user_id, is_paid, downloads_used, updated_at)
-            VALUES (?, 1, 0, ?)
+            INSERT INTO users (user_id, is_paid, downloads_used, expiry_date, updated_at)
+            VALUES (?, 1, 0, ?, ?)
             ON CONFLICT(user_id) DO UPDATE SET
                 is_paid = 1,
+                expiry_date = excluded.expiry_date,
                 updated_at = excluded.updated_at
-        """, (user_id, now_str))
+        """, (user_id, expiry_str, now_str))
         conn.commit()
         conn.close()
-        return True
+        return True, expiry_str
     except Exception as e:
         logger.error(f"Error adding paid user {user_id}: {e}")
-        return False
+        return False, ""
 
 
 def remove_paid_user(user_id: int) -> bool:
@@ -169,7 +239,7 @@ def remove_paid_user(user_id: int) -> bool:
         conn = get_connection()
         cursor = conn.cursor()
         cursor.execute("""
-            UPDATE users SET is_paid = 0, updated_at = ? WHERE user_id = ?
+            UPDATE users SET is_paid = 0, expiry_date = '', updated_at = ? WHERE user_id = ?
         """, (now_str, user_id))
         conn.commit()
         conn.close()
@@ -202,19 +272,33 @@ def get_all_paid_users() -> list[dict]:
     try:
         conn = get_connection()
         cursor = conn.cursor()
-        cursor.execute("SELECT user_id, first_name, username, downloads_used, updated_at FROM users WHERE is_paid = 1")
+        cursor.execute(
+            "SELECT user_id, first_name, username, downloads_used, expiry_date, updated_at FROM users WHERE is_paid = 1"
+        )
         rows = cursor.fetchall()
         conn.close()
-        return [
-            {
+        
+        now = datetime.utcnow()
+        active_paid = []
+        for r in rows:
+            expiry_str = r[4] or ""
+            # Filter out expired
+            if expiry_str:
+                try:
+                    exp_dt = datetime.strptime(expiry_str, "%Y-%m-%d %H:%M:%S")
+                    if now > exp_dt:
+                        continue
+                except Exception:
+                    pass
+            active_paid.append({
                 "user_id": r[0],
                 "first_name": r[1],
                 "username": r[2],
                 "downloads_used": r[3],
-                "updated_at": r[4]
-            }
-            for r in rows
-        ]
+                "expiry_date": expiry_str,
+                "updated_at": r[5]
+            })
+        return active_paid
     except Exception as e:
         logger.error(f"Error fetching paid users: {e}")
         return []
