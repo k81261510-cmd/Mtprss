@@ -143,10 +143,6 @@ async def classplus_download_handler(bot: Client, m: Message):
     filename_base = f"001) {clean_name}"
     caption = f'**[ 🎥 ] Vid_ID:** 001.** {clean_name}{MR}.mkv\n✉️ 𝐁𝐚𝐭𝐜𝐡 » **{raw_name}**\n⚡ **Type:** {media_type}'
 
-    key_args = ""
-    if keys:
-        key_args = " " + " ".join([f'--key "{k}"' for k in keys])
-
     header_args = ' --add-header "Referer: https://web.classplusapp.com/" --add-header "Origin: https://web.classplusapp.com"'
 
     if raw_q != "UN":
@@ -155,15 +151,18 @@ async def classplus_download_handler(bot: Client, m: Message):
         ytf = "b/bv+ba"
 
     if "jw-prod" in resolved_url:
-        cmd = f'yt-dlp{key_args}{header_args} -o "{filename_base}.mp4" "{resolved_url}"'
+        cmd = f'yt-dlp{header_args} -o "{filename_base}.mp4" "{resolved_url}"'
     else:
-        cmd = f'yt-dlp{key_args}{header_args} -f "{ytf}" "{resolved_url}" -o "{filename_base}.mp4"'
+        cmd = f'yt-dlp{header_args} -f "{ytf}" "{resolved_url}" -o "{filename_base}.mp4"'
 
     Show = f"❊⟱ 𝐃𝐨𝐰𝐧𝐥𝐨𝐚𝐝𝐢𝐧𝐠 ⟱❊ »\n\n📝 𝐍𝐚𝐦𝐞 » `{filename_base}\n⌨ 𝐐𝐮𝐚𝐥𝐢𝐭𝐲 » {raw_q}`\n🏷️ **Type:** `{media_type}`\n\n**🔗 𝐔𝐑𝐋 »** `{resolved_url}`"
     await status_msg.edit(Show)
 
     try:
-        res_file = await helper.download_video(resolved_url, cmd, filename_base)
+        if keys:
+            res_file = await helper.download_drm_mpd(resolved_url, filename_base, keys=keys, quality=raw_q)
+        else:
+            res_file = await helper.download_video(resolved_url, cmd, filename_base)
         await status_msg.delete(True)
         await helper.send_vid(bot, m, caption, res_file, thumb, filename_base, status_msg)
         await m.reply_text("✅ 𝐒𝐮𝐜𝐜𝐞𝐬𝐬𝐟𝐮𝐥𝐥𝐲 𝐃𝐨𝐧𝐞")
