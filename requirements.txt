@@ -4,12 +4,12 @@ charset-normalizer
 idna
 mutagen
 pyaes
-pycryptodome
+pycryptodome>=3.20.0
 pyrogram
 pyromod
 PySocks
 python-dotenv
-requests
+requests>=2.32.0
 soupsieve
 TgCrypto
 urllib3
@@ -22,4 +22,3 @@ pytz
 umongo
 speedtest-cli
 pywidevine
-

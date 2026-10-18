@@ -9,44 +9,82 @@ import aiofiles
 import asyncio
 import logging
 import requests
-import tgcrypto
 import subprocess
 import concurrent.futures
+from urllib.parse import urlparse
+
+try:
+    import tgcrypto
+except ImportError:
+    pass
+
+try:
+    asyncio.get_event_loop()
+except RuntimeError:
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
 
 from utils import progress_bar
-
 from pyrogram import Client, filters
 from pyrogram.types import Message
 
+logger = logging.getLogger("core")
 
 
-def duration(filename):
+def duration(filename: str) -> float:
+    """Returns video duration in seconds via ffprobe."""
     if not os.path.isfile(filename):
         return 0.0
-    result = subprocess.run(["ffprobe", "-v", "error", "-show_entries",
-                             "format=duration", "-of",
-                             "default=noprint_wrappers=1:nokey=1", filename],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT)
     try:
-        return float(result.stdout.strip())
+        result = subprocess.run(
+            [
+                "ffprobe", "-v", "error", "-show_entries",
+                "format=duration", "-of",
+                "default=noprint_wrappers=1:nokey=1", filename
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=15
+        )
+        return float(result.stdout.decode().strip())
     except Exception:
         return 0.0
-    
+
+
+def get_video_resolution(filename: str) -> tuple[int, int]:
+    """Returns (width, height) of video file via ffprobe, default (1280, 720)."""
+    if not os.path.isfile(filename):
+        return 1280, 720
+    try:
+        cmd = [
+            "ffprobe", "-v", "error", "-select_streams", "v:0",
+            "-show_entries", "stream=width,height", "-of", "csv=s=x:p=0", filename
+        ]
+        res = subprocess.check_output(cmd, stderr=subprocess.DEVNULL, timeout=15).decode().strip()
+        parts = res.split("x")
+        if len(parts) == 2:
+            return int(parts[0]), int(parts[1])
+    except Exception:
+        pass
+    return 1280, 720
+
+
 def exec(cmd):
-        process = subprocess.run(cmd, stdout=subprocess.PIPE,stderr=subprocess.PIPE)
-        output = process.stdout.decode()
-        print(output)
-        return output
-        #err = process.stdout.decode()
+    process = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    output = process.stdout.decode()
+    return output
+
+
 def pull_run(work, cmds):
     with concurrent.futures.ThreadPoolExecutor(max_workers=work) as executor:
-        print("Waiting for tasks to complete")
-        fut = executor.map(exec,cmds)
-async def aio(url,name):
+        fut = list(executor.map(exec, cmds))
+        return fut
+
+
+async def aio(url: str, name: str) -> str:
     k = f'{name}.pdf'
     async with aiohttp.ClientSession() as session:
-        async with session.get(url) as resp:
+        async with session.get(url, timeout=aiohttp.ClientTimeout(total=600)) as resp:
             if resp.status == 200:
                 f = await aiofiles.open(k, mode='wb')
                 await f.write(await resp.read())
@@ -54,10 +92,10 @@ async def aio(url,name):
     return k
 
 
-async def download(url,name):
+async def download(url: str, name: str) -> str:
     ka = f'{name}.pdf'
     async with aiohttp.ClientSession() as session:
-        async with session.get(url) as resp:
+        async with session.get(url, timeout=aiohttp.ClientTimeout(total=600)) as resp:
             if resp.status == 200:
                 f = await aiofiles.open(ka, mode='wb')
                 await f.write(await resp.read())
@@ -65,83 +103,77 @@ async def download(url,name):
     return ka
 
 
+def parse_txt_line(line: str) -> tuple[str, str]:
+    """
+    Parses a single line from a batch .txt file.
+    Supports formats:
+      - Title : https://url...
+      - Title:https://url...
+      - Title | https://url...
+      - https://url... (extracts filename as title)
+      - https://url... Title
+      - contentHashId
+    """
+    line = line.strip()
+    if not line:
+        return "", ""
 
-def parse_vid_info(info):
-    info = info.strip()
-    info = info.split("\n")
-    new_info = []
-    temp = []
-    for i in info:
-        i = str(i)
-        if "[" not in i and '---' not in i:
-            while "  " in i:
-                i = i.replace("  ", " ")
-            i.strip()
-            i = i.split("|")[0].split(" ",2)
-            try:
-                if "RESOLUTION" not in i[2] and i[2] not in temp and "audio" not in i[2]:
-                    temp.append(i[2])
-                    new_info.append((i[0], i[2]))
-            except:
-                pass
-    return new_info
-
-
-def vid_info(info):
-    info = info.strip()
-    info = info.split("\n")
-    new_info = dict()
-    temp = []
-    for i in info:
-        i = str(i)
-        if "[" not in i and '---' not in i:
-            while "  " in i:
-                i = i.replace("  ", " ")
-            i.strip()
-            i = i.split("|")[0].split(" ",3)
-            try:
-                if "RESOLUTION" not in i[2] and i[2] not in temp and "audio" not in i[2]:
-                    temp.append(i[2])
-                    
-                    # temp.update(f'{i[2]}')
-                    # new_info.append((i[2], i[0]))
-                    #  mp4,mkv etc ==== f"({i[1]})" 
-                    
-                    new_info.update({f'{i[2]}':f'{i[0]}'})
-
-            except:
-                pass
-    return new_info
+    url_match = re.search(r'(https?://[^\s]+)', line)
+    if url_match:
+        url = url_match.group(1).strip()
+        title_part = line.replace(url, '').strip()
+        title_part = re.sub(r'^[ :|\-\t]+|[ :|\-\t]+$', '', title_part).strip()
+        if not title_part:
+            path = urlparse(url).path
+            base = os.path.basename(path)
+            title_part = os.path.splitext(base)[0] or "Video"
+        return title_part, url
+    else:
+        # Check if it's a raw Classplus contentHashId or token
+        clean = line.strip()
+        if len(clean) > 8 and " " not in clean:
+            return "Classplus_Stream", clean
+        return "", ""
 
 
-
-async def run(cmd):
-    proc = await asyncio.create_subprocess_shell(
-        cmd,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE)
-
-    stdout, stderr = await proc.communicate()
-
-    print(f'[{cmd!r} exited with {proc.returncode}]')
-    if proc.returncode == 1:
-        return False
-    if stdout:
-        return f'[stdout]\n{stdout.decode()}'
-    if stderr:
-        return f'[stderr]\n{stderr.decode()}'
-
+def extract_keys_from_url_string(text: str) -> tuple[str, list[str]]:
+    """
+    Checks if a URL has embedded decryption keys.
+    Examples:
+      - https://domain.com/manifest.mpd * 3d4a...:82bc...
+      - https://domain.com/manifest.mpd --key 3d4a...:82bc...
+      - https://domain.com/manifest.mpd | 3d4a...:82bc...
+    """
+    text = text.strip()
+    keys = []
     
+    # Check for * or | separator
+    for sep in [" * ", " | ", " --key "]:
+        if sep in text:
+            parts = text.split(sep)
+            url = parts[0].strip()
+            for p in parts[1:]:
+                # Extract any hex:hex pattern
+                matches = re.findall(r'([a-fA-F0-9]{32}:[a-fA-F0-9]{32})', p)
+                if matches:
+                    keys.extend(matches)
+                else:
+                    k_clean = p.strip().strip('"').strip("'")
+                    if ":" in k_clean:
+                        keys.append(k_clean)
+            return url, keys
 
-def old_download(url, file_name, chunk_size = 1024 * 10):
-    if os.path.exists(file_name):
-        os.remove(file_name)
-    r = requests.get(url, allow_redirects=True, stream=True)
-    with open(file_name, 'wb') as fd:
-        for chunk in r.iter_content(chunk_size=chunk_size):
-            if chunk:
-                fd.write(chunk)
-    return file_name
+    # Check for direct hex:hex key pattern anywhere after URL
+    url_m = re.match(r'^(https?://[^\s]+)', text)
+    if url_m:
+        url = url_m.group(1).strip()
+        remainder = text[len(url):]
+        hex_keys = re.findall(r'([a-fA-F0-9]{32}:[a-fA-F0-9]{32})', remainder)
+        if hex_keys:
+            return url, hex_keys
+        return url, []
+
+    return text, []
 
 
 def human_readable_size(size, decimal_places=2):
@@ -159,7 +191,32 @@ def time_name():
     return f"{date} {current_time}.mp4"
 
 
-def get_n_m3u8dl_bin():
+def get_mp4decrypt_bin() -> str | None:
+    """Finds Bento4 mp4decrypt binary on Linux/Windows/Docker."""
+    candidates = [
+        "/usr/local/bin/mp4decrypt",
+        "/usr/bin/mp4decrypt",
+        os.path.join(os.getcwd(), "bin", "mp4decrypt"),
+        os.path.join(os.getcwd(), "bin", "mp4decrypt.exe"),
+        os.path.join(os.getcwd(), "mp4decrypt"),
+        os.path.join(os.getcwd(), "mp4decrypt.exe"),
+        os.path.join(os.path.dirname(__file__), "..", "bin", "mp4decrypt"),
+        os.path.join(os.path.dirname(__file__), "..", "mp4decrypt"),
+        os.path.join(os.path.dirname(__file__), "..", "mp4decrypt.exe"),
+    ]
+    for c in candidates:
+        if os.path.isfile(c):
+            if os.name != 'nt':
+                try:
+                    os.chmod(c, 0o755)
+                except Exception:
+                    pass
+            return os.path.abspath(c)
+    w = shutil.which("mp4decrypt") or shutil.which("mp4decrypt.exe")
+    return w
+
+
+def get_n_m3u8dl_bin() -> str:
     """Finds N_m3u8DL-RE binary on Windows, Linux, and Docker, or auto-downloads if missing."""
     candidates = [
         "/usr/local/bin/N_m3u8DL-RE",
@@ -171,6 +228,8 @@ def get_n_m3u8dl_bin():
         os.path.join(os.path.dirname(__file__), "..", "bin", "N_m3u8DL-RE"),
         os.path.join(os.path.dirname(__file__), "..", "N_m3u8DL-RE"),
         os.path.join(os.path.dirname(__file__), "..", "N_m3u8DL-RE.exe"),
+        os.path.join(os.path.dirname(__file__), "..", "..", "N_m3u8DL-RE.exe"),
+        os.path.join(os.path.dirname(__file__), "..", "..", "N_m3u8DL-RE"),
     ]
     for c in candidates:
         if os.path.isfile(c):
@@ -237,6 +296,7 @@ def get_n_m3u8dl_bin():
 async def download_drm_mpd(url: str, name: str, keys: list = None, quality: str = "720"):
     """
     Downloads and decrypts MPD / M3U8 stream using N_m3u8DL-RE with FFmpeg merging.
+    Supports Widevine keys, resolution selection, and custom platform headers.
     """
     n_bin = get_n_m3u8dl_bin()
     url = url.strip().strip('"').strip("'")
@@ -264,15 +324,20 @@ async def download_drm_mpd(url: str, name: str, keys: list = None, quality: str 
         "--check-segments-count", "false",
     ]
 
-    # Pass all decryption keys
+    # Pass decryption keys if available
     if keys:
         for k in keys:
             if k and isinstance(k, str) and k.strip():
                 clean_k = k.strip().strip('"').strip("'")
                 cmd_args.extend(["--key", clean_k])
 
-    # Selective quality with fallback so it never fails due to missing resolution
-    if quality:
+    # Pass mp4decrypt binary path if present
+    mp4dec = get_mp4decrypt_bin()
+    if mp4dec:
+        cmd_args.extend(["--decryption-binary-path", os.path.abspath(mp4dec)])
+
+    # Selective quality with fallback
+    if quality and str(quality).lower() != "best" and str(quality).lower() != "un":
         digits = re.findall(r'\d+', str(quality))
         if digits:
             q_val = digits[0]
@@ -308,9 +373,8 @@ async def download_drm_mpd(url: str, name: str, keys: list = None, quality: str 
     )
     stdout, _ = await proc.communicate()
     output_str = stdout.decode(errors='ignore') if stdout else ""
-    print(f"[N_m3u8DL-RE Output Tail]:\n{output_str[-800:]}")
 
-    # Check for expected file
+    # Check for expected output file
     for ext in [".mp4", ".mkv", ".ts"]:
         f = f"{clean_name}{ext}"
         if os.path.isfile(f) and os.path.getsize(f) > 1000:
@@ -325,12 +389,22 @@ async def download_drm_mpd(url: str, name: str, keys: list = None, quality: str 
     raise Exception(f"N_m3u8DL-RE download failed or output file not found.\n{output_str[-400:]}")
 
 
+failed_counter = 0
+
 async def download_video(url, cmd, name):
-    download_cmd = f'{cmd} -R 25 --fragment-retries 25 --external-downloader aria2c --downloader-args "aria2c: -x 16 -j 32"'
+    """Downloads video using yt-dlp with aria2c multi-connection acceleration."""
     global failed_counter
+    download_cmd = f'{cmd} -R 25 --fragment-retries 25 --external-downloader aria2c --downloader-args "aria2c: -x 16 -j 32"'
     print(download_cmd)
     logging.info(download_cmd)
+    
+    # Try aria2c first; if fails, fall back to pure yt-dlp without aria2c
     k = subprocess.run(download_cmd, shell=True)
+    if k.returncode != 0:
+        fallback_cmd = f'{cmd} -R 25 --fragment-retries 25'
+        print(f"[Fallback yt-dlp without aria2c]: {fallback_cmd}")
+        k = subprocess.run(fallback_cmd, shell=True)
+
     if "visionias" in cmd and k.returncode != 0 and failed_counter <= 10:
         failed_counter += 1
         await asyncio.sleep(5)
@@ -360,46 +434,82 @@ async def download_video(url, cmd, name):
 async def send_doc(bot: Client, m: Message, cc, ka, cc1, prog, count, name):
     reply = await m.reply_text(f"Uploading » `{name}`")
     time.sleep(1)
-    start_time = time.time()
     await m.reply_document(ka, caption=cc1)
-    count += 1
     await reply.delete(True)
-    time.sleep(1)
-    os.remove(ka)
-    time.sleep(3)
+    if os.path.isfile(ka):
+        try:
+            os.remove(ka)
+        except Exception:
+            pass
 
 
 async def send_vid(bot: Client, m: Message, cc, filename, thumb, name, prog):
+    """Sends video to Telegram with duration, resolution, thumbnail, and live progress bar."""
     if not os.path.isfile(filename):
         raise Exception(f"Video file to upload does not exist: {filename}")
-    subprocess.run(f'ffmpeg -i "{filename}" -ss 00:01:00 -vframes 1 "{filename}.jpg"', shell=True)
+
+    dur = int(duration(filename))
+    width, height = get_video_resolution(filename)
+
+    # Frame capture: 5s if short, 60s if longer
+    ss_time = "00:00:05" if dur < 60 else "00:01:00"
+    subprocess.run(
+        f'ffmpeg -y -i "{filename}" -ss {ss_time} -vframes 1 "{filename}.jpg"',
+        shell=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL
+    )
+
     try:
         await prog.delete(True)
     except Exception:
         pass
+
     reply = await m.reply_text(f"**⥣ Uploading ...** » `{name}`")
     try:
-        if thumb == "no" or not os.path.isfile(thumb):
+        if thumb == "no" or not os.path.isfile(str(thumb)):
             thumbnail = f"{filename}.jpg" if os.path.isfile(f"{filename}.jpg") else None
         else:
             thumbnail = thumb
-    except Exception as e:
+    except Exception:
         thumbnail = None
 
-    dur = int(duration(filename))
     start_time = time.time()
 
     try:
-        await m.reply_video(filename, caption=cc, supports_streaming=True, height=720, width=1280, thumb=thumbnail, duration=dur, progress=progress_bar, progress_args=(reply, start_time))
+        await m.reply_video(
+            filename,
+            caption=cc,
+            supports_streaming=True,
+            height=height,
+            width=width,
+            thumb=thumbnail,
+            duration=dur,
+            progress=progress_bar,
+            progress_args=(reply, start_time)
+        )
     except Exception:
-        await m.reply_document(filename, caption=cc, progress=progress_bar, progress_args=(reply, start_time))
+        # Fallback to document upload if video streaming/format is rejected
+        await m.reply_document(
+            filename,
+            caption=cc,
+            thumb=thumbnail,
+            progress=progress_bar,
+            progress_args=(reply, start_time)
+        )
 
+    # Cleanup temp files
     if os.path.isfile(filename):
-        os.remove(filename)
+        try:
+            os.remove(filename)
+        except Exception:
+            pass
     if os.path.isfile(f"{filename}.jpg"):
-        os.remove(f"{filename}.jpg")
+        try:
+            os.remove(f"{filename}.jpg")
+        except Exception:
+            pass
     try:
         await reply.delete(True)
     except Exception:
         pass
-    

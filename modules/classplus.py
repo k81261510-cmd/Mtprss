@@ -105,20 +105,34 @@ def extract_pssh(mpd_url: str) -> Optional[str]:
 def extract_widevine_keys(pssh_b64: str, lic_url: str) -> List[str]:
     """Extracts Widevine decryption keys using available .wvd device files."""
     if not WIDEVINE_ENABLED:
+        logger.warning("pywidevine is not installed or enabled.")
         return []
 
-    wvd_files = (
-        glob.glob('WVDs/*.wvd') or
-        glob.glob('modules/WVDs/*.wvd') or
-        glob.glob('../cp new/WVDs/*.wvd') or
-        glob.glob('cp new/WVDs/*.wvd') or
-        glob.glob('./*.wvd')
-    )
+    search_dirs = [
+        os.path.join(os.path.dirname(__file__), "..", "WVDs", "*.wvd"),
+        os.path.join(os.path.dirname(__file__), "WVDs", "*.wvd"),
+        os.path.join(os.getcwd(), "WVDs", "*.wvd"),
+        os.path.join(os.getcwd(), "modules", "WVDs", "*.wvd"),
+        os.path.join(os.path.dirname(__file__), "..", "..", "WVDs", "*.wvd"),
+        "WVDs/*.wvd",
+        "modules/WVDs/*.wvd",
+        "./*.wvd"
+    ]
+    wvd_files = []
+    for pattern in search_dirs:
+        found = glob.glob(pattern)
+        if found:
+            wvd_files.extend(found)
+
     if not wvd_files:
+        logger.warning("No .wvd device file found in any search path.")
         return []
+
+    device_path = os.path.abspath(wvd_files[0])
+    logger.info(f"Using Widevine device: {device_path}")
 
     try:
-        device = Device.load(wvd_files[0])
+        device = Device.load(device_path)
         cdm = Cdm.from_device(device)
         session_id = cdm.open()
 
@@ -137,6 +151,7 @@ def extract_widevine_keys(pssh_b64: str, lic_url: str) -> List[str]:
         cdm.parse_license(session_id, lic_resp.content)
         keys = [f"{k.kid.hex}:{k.key.hex()}" for k in cdm.get_keys(session_id) if k.type == 'CONTENT']
         cdm.close(session_id)
+        logger.info(f"Successfully extracted {len(keys)} Widevine keys: {keys}")
         return keys
     except Exception as err:
         logger.warning(f"Widevine key extraction failed: {err}")

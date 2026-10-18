@@ -26,7 +26,9 @@ A high-performance Telegram Video Leech & DRM Decryption Bot built with **Pyrogr
 | Command | Description |
 | :--- | :--- |
 | `/start` | Start the bot and view available options. |
-| `/upload` | Start batch download from a `.txt` file. |
+| `/help` | Detailed guide with examples for all platforms. |
+| `/dl` or `/download` | Direct single-link download (or just paste link directly in chat). |
+| `/upload` | Start batch download from a `.txt` file (or just send .txt file). |
 | `/cp` or `/classplus` | Direct Classplus video download with Token & `contentHashId` / URL. |
 | `/stop` | Restart the bot process. |
 
