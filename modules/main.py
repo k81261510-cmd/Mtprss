@@ -310,18 +310,14 @@ async def account_login(bot: Client, m: Message):
             else:
                 ytf = f"b[height<={raw_text2}]/bv[height<={raw_text2}]+ba/b/bv+ba"
 
-            key_args = ""
-            if cp_keys:
-                key_args = " " + " ".join([f'--key "{k}"' for k in cp_keys])
-
             extra_headers = ""
             if is_classplus_url(url) or "classplusapp" in url or "media-cdn" in url or "testbook" in url:
                 extra_headers = ' --add-header "Referer: https://web.classplusapp.com/" --add-header "Origin: https://web.classplusapp.com"'
 
             if "jw-prod" in url:
-                cmd = f'yt-dlp{key_args}{extra_headers} -o "{name}.mp4" "{url}"'
+                cmd = f'yt-dlp{extra_headers} -o "{name}.mp4" "{url}"'
             else:
-                cmd = f'yt-dlp{key_args}{extra_headers} -f "{ytf}" "{url}" -o "{name}.mp4"'
+                cmd = f'yt-dlp{extra_headers} -f "{ytf}" "{url}" -o "{name}.mp4"'
 
             try:  
                 
@@ -354,9 +350,25 @@ async def account_login(bot: Client, m: Message):
                 else:
                     Show = f"❊⟱ 𝐃𝐨𝐰𝐧𝐥𝐨𝐚𝐝𝐢𝐧𝐠 ⟱❊ »\n\n📝 𝐍𝐚𝐦𝐞 » `{name}\n⌨ 𝐐𝐮𝐥𝐢𝐭𝐲 » {raw_text2}`\n\n**🔗 𝐔𝐑𝐋 »** `{url}`"
                     prog = await m.reply_text(Show)
-                    res_file = await helper.download_video(url, cmd, name)
+
+                    # Use N_m3u8DL-RE for M3U8, MPD, DRM (with keys), and Classplus/Testbook streams
+                    use_n_m3u8dl = (
+                        bool(cp_keys)
+                        or ".m3u8" in url.lower()
+                        or ".mpd" in url.lower()
+                        or is_classplus_url(url)
+                        or "classplusapp" in url.lower()
+                        or "media-cdn" in url.lower()
+                        or "testbook" in url.lower()
+                        or "playlist" in url.lower()
+                    ) and "youtu" not in url.lower()
+
+                    if use_n_m3u8dl:
+                        res_file = await helper.download_drm_mpd(url, name, keys=cp_keys, quality=raw_text2)
+                    else:
+                        res_file = await helper.download_video(url, cmd, name)
+
                     filename = res_file
-                    await prog.delete(True)
                     await helper.send_vid(bot, m, cc, filename, thumb, name, prog)
                     count += 1
                     time.sleep(1)

@@ -1,4 +1,5 @@
 import os
+import re
 import glob
 import shutil
 import time
@@ -235,11 +236,20 @@ def get_n_m3u8dl_bin():
 
 async def download_drm_mpd(url: str, name: str, keys: list = None, quality: str = "720"):
     """
-    Downloads and decrypts DRM MPD / M3U8 stream using N_m3u8DL-RE with Widevine keys.
+    Downloads and decrypts MPD / M3U8 stream using N_m3u8DL-RE with FFmpeg merging.
     """
     n_bin = get_n_m3u8dl_bin()
-    clean_name = name.replace('"', '').replace("'", "").strip()
+    clean_name = re.sub(r'[\\/*?:"<>|]', '', name).strip()
     
+    # Remove existing files with the same name before downloading
+    for ext in [".mp4", ".mkv", ".ts"]:
+        f_old = f"{clean_name}{ext}"
+        if os.path.isfile(f_old):
+            try:
+                os.remove(f_old)
+            except Exception:
+                pass
+
     cmd_args = [
         n_bin,
         url,
@@ -251,14 +261,30 @@ async def download_drm_mpd(url: str, name: str, keys: list = None, quality: str 
         "--thread-count", "16",
         "--download-retry-count", "5",
         "--check-segments-count", "false",
-        "-H", "Referer: https://web.classplusapp.com/",
-        "-H", "Origin: https://web.classplusapp.com",
-        "-H", "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
     ]
 
-    # Select video quality if specified
-    if quality and str(quality).isdigit():
-        cmd_args.extend(["-sv", f"res=\"{quality}*\""])
+    # Selective quality with fallback so it never fails due to missing resolution
+    if quality:
+        digits = re.findall(r'\d+', str(quality))
+        if digits:
+            q_val = digits[0]
+            cmd_args.extend(["-sv", f'res="{q_val}*|.*":for=best', "-sa", "for=best"])
+        else:
+            cmd_args.extend(["-sv", "for=best", "-sa", "for=best"])
+    else:
+        cmd_args.extend(["-sv", "for=best", "-sa", "for=best"])
+
+    # Headers for ClassPlus / Testbook / CDN
+    if any(x in url.lower() for x in ["classplus", "media-cdn", "testbook"]):
+        cmd_args.extend([
+            "-H", "Referer: https://web.classplusapp.com/",
+            "-H", "Origin: https://web.classplusapp.com",
+            "-H", "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+        ])
+    else:
+        cmd_args.extend([
+            "-H", "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+        ])
 
     # If mp4decrypt or ffmpeg exists, pass it
     mp4dec = shutil.which("mp4decrypt") or ("mp4decrypt.exe" if os.path.isfile("mp4decrypt.exe") else None)
@@ -274,8 +300,8 @@ async def download_drm_mpd(url: str, name: str, keys: list = None, quality: str 
             if k and isinstance(k, str) and k.strip():
                 cmd_args.extend(["--key", k.strip()])
 
-    print(f"[N_m3u8DL-RE DRM Download] Executing: {' '.join(cmd_args)}")
-    logging.info(f"[N_m3u8DL-RE DRM Download] Executing: {' '.join(cmd_args)}")
+    print(f"[N_m3u8DL-RE Download] Executing: {' '.join(cmd_args)}")
+    logging.info(f"[N_m3u8DL-RE Download] Executing: {' '.join(cmd_args)}")
 
     proc = await asyncio.create_subprocess_exec(
         *cmd_args,
@@ -292,12 +318,13 @@ async def download_drm_mpd(url: str, name: str, keys: list = None, quality: str 
         if os.path.isfile(f) and os.path.getsize(f) > 1000:
             return f
 
-    matches = glob.glob(f"{clean_name}*.mp4") or glob.glob(f"{clean_name}*.mkv")
+    escaped_name = glob.escape(clean_name)
+    matches = glob.glob(f"{escaped_name}*.mp4") or glob.glob(f"{escaped_name}*.mkv")
     for m in matches:
         if os.path.isfile(m) and os.path.getsize(m) > 1000 and not m.endswith(".jpg"):
             return m
 
-    raise Exception(f"DRM download failed or output file not found.\n{output_str[-400:]}")
+    raise Exception(f"N_m3u8DL-RE download failed or output file not found.\n{output_str[-400:]}")
 
 
 async def download_video(url, cmd, name):
@@ -348,7 +375,10 @@ async def send_vid(bot: Client, m: Message, cc, filename, thumb, name, prog):
     if not os.path.isfile(filename):
         raise Exception(f"Video file to upload does not exist: {filename}")
     subprocess.run(f'ffmpeg -i "{filename}" -ss 00:01:00 -vframes 1 "{filename}.jpg"', shell=True)
-    await prog.delete(True)
+    try:
+        await prog.delete(True)
+    except Exception:
+        pass
     reply = await m.reply_text(f"**⥣ Uploading ...** » `{name}`")
     try:
         if thumb == "no" or not os.path.isfile(thumb):
@@ -370,5 +400,8 @@ async def send_vid(bot: Client, m: Message, cc, filename, thumb, name, prog):
         os.remove(filename)
     if os.path.isfile(f"{filename}.jpg"):
         os.remove(f"{filename}.jpg")
-    await reply.delete(True)
+    try:
+        await reply.delete(True)
+    except Exception:
+        pass
     
