@@ -640,9 +640,11 @@ async def upload_command_handler(bot: Client, m: Message):
     await handle_batch_txt(bot, m, x)
 
 
-@bot.on_message(filters.document & ~filters.command)
+@bot.on_message(filters.document)
 async def auto_document_handler(bot: Client, m: Message):
     """Automatically detects when a user uploads a .txt file without needing /upload!"""
+    if m.caption and m.caption.startswith("/"):
+        return
     if m.document and m.document.file_name and m.document.file_name.lower().endswith(".txt"):
         status_msg = await m.reply_text("📄 **Detected .txt batch file! Initializing batch downloader...**")
         x = await m.download()
@@ -650,9 +652,11 @@ async def auto_document_handler(bot: Client, m: Message):
         await handle_batch_txt(bot, m, x)
 
 
-@bot.on_message(filters.text & ~filters.command)
+@bot.on_message(filters.text)
 async def auto_link_handler(bot: Client, m: Message):
     """Automatically detects when a user sends any stream/video URL directly in chat!"""
+    if not m.text or m.text.startswith("/"):
+        return
     text = m.text.strip()
     
     # Check if text contains URL or Classplus contentHashId
