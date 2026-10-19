@@ -8,7 +8,7 @@ WEBHOOK = True
 PORT = int(os.environ.get("PORT", 8870))
 
 # Admin & Owner Telegram IDs (can provide multiple separated by spaces or commas)
-OWNER_ID = int(os.environ.get("OWNER_ID", "0")) if os.environ.get("OWNER_ID", "0").isdigit() else 0
+OWNER_ID = int(os.environ.get("OWNER_ID", "8693373153")) if os.environ.get("OWNER_ID", "8693373153").isdigit() else 0
 raw_admins = os.environ.get("ADMINS", "").replace(",", " ").split()
 ADMINS = [int(x) for x in raw_admins if x.isdigit()]
 if OWNER_ID and OWNER_ID not in ADMINS:
