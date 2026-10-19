@@ -392,17 +392,21 @@ async def download_drm_mpd(url: str, name: str, keys: list = None, quality: str 
 failed_counter = 0
 
 async def download_video(url, cmd, name):
-    """Downloads video using yt-dlp with aria2c multi-connection acceleration."""
+    """Downloads video using yt-dlp with aria2c or native multi-fragment acceleration."""
     global failed_counter
-    download_cmd = f'{cmd} -R 25 --fragment-retries 25 --external-downloader aria2c --downloader-args "aria2c: -x 16 -j 32"'
+    is_yt = any(k in (url or "").lower() for k in ["youtube.com", "youtu.be", "youtube-nocookie"])
+    if is_yt:
+        download_cmd = f'{cmd} -R 25 --fragment-retries 25 --concurrent-fragments 4'
+    else:
+        download_cmd = f'{cmd} -R 25 --fragment-retries 25 --external-downloader aria2c --downloader-args "aria2c: -x 16 -j 32"'
     print(download_cmd)
     logging.info(download_cmd)
     
-    # Try aria2c first; if fails, fall back to pure yt-dlp without aria2c
+    # Run command; if it fails, fall back to simple yt-dlp
     k = subprocess.run(download_cmd, shell=True)
     if k.returncode != 0:
         fallback_cmd = f'{cmd} -R 25 --fragment-retries 25'
-        print(f"[Fallback yt-dlp without aria2c]: {fallback_cmd}")
+        print(f"[Fallback yt-dlp]: {fallback_cmd}")
         k = subprocess.run(fallback_cmd, shell=True)
 
     if "visionias" in cmd and k.returncode != 0 and failed_counter <= 10:
