@@ -38,6 +38,8 @@ def is_classplus_url(url_or_hash: str) -> bool:
     if not url_or_hash:
         return False
     u = url_or_hash.lower().strip()
+    if ".pdf" in u or u.endswith(('.pdf', '.epub', '.zip', '.doc', '.docx', '.xlsx', '.ppt', '.pptx')):
+        return False
     return any(k in u for k in [
         'classplus',
         'testbook.com',

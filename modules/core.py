@@ -27,6 +27,7 @@ except RuntimeError:
 from utils import progress_bar
 from pyrogram import Client, filters
 from pyrogram.types import Message
+from pyrogram.enums import ParseMode
 
 logger = logging.getLogger("core")
 
@@ -82,24 +83,56 @@ def pull_run(work, cmds):
 
 
 async def aio(url: str, name: str) -> str:
-    k = f'{name}.pdf'
-    async with aiohttp.ClientSession() as session:
-        async with session.get(url, timeout=aiohttp.ClientTimeout(total=600)) as resp:
-            if resp.status == 200:
-                f = await aiofiles.open(k, mode='wb')
-                await f.write(await resp.read())
-                await f.close()
-    return k
+    return await download(url, name)
 
 
 async def download(url: str, name: str) -> str:
-    ka = f'{name}.pdf'
-    async with aiohttp.ClientSession() as session:
-        async with session.get(url, timeout=aiohttp.ClientTimeout(total=600)) as resp:
-            if resp.status == 200:
-                f = await aiofiles.open(ka, mode='wb')
-                await f.write(await resp.read())
-                await f.close()
+    clean_name = re.sub(r'[\\/*?:"<>|]', '', name).strip().rstrip(". ")
+    if clean_name.lower().endswith(".pdf"):
+        clean_name = clean_name[:-4].strip()
+    ka = f'{clean_name}.pdf'
+
+    headers = {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        'Accept': '*/*'
+    }
+
+    downloaded = False
+    try:
+        async with aiohttp.ClientSession(headers=headers) as session:
+            async with session.get(url, timeout=aiohttp.ClientTimeout(total=600)) as resp:
+                if resp.status == 200:
+                    f = await aiofiles.open(ka, mode='wb')
+                    while True:
+                        chunk = await resp.content.read(1024 * 64)
+                        if not chunk:
+                            break
+                        await f.write(chunk)
+                    await f.close()
+                    downloaded = True
+                else:
+                    logger.warning(f"aiohttp status {resp.status} for {url}")
+    except Exception as e:
+        logger.warning(f"aiohttp exception for {url}: {e}")
+
+    # Fallback to requests if aiohttp failed
+    if not downloaded or not os.path.isfile(ka) or os.path.getsize(ka) == 0:
+        def req_dl():
+            r = requests.get(url, headers=headers, stream=True, timeout=60)
+            if r.status_code == 200:
+                with open(ka, 'wb') as f:
+                    for chunk in r.iter_content(chunk_size=1024 * 64):
+                        if chunk:
+                            f.write(chunk)
+            else:
+                raise Exception(f"HTTP Error {r.status_code}")
+
+        loop = asyncio.get_event_loop()
+        await loop.run_in_executor(None, req_dl)
+
+    if not os.path.isfile(ka) or os.path.getsize(ka) == 0:
+        raise Exception(f"Failed to download PDF or file is empty: {name}")
+
     return ka
 
 
@@ -131,8 +164,12 @@ def parse_txt_line(line: str) -> tuple[str, str]:
     else:
         # Check if it's a raw Classplus contentHashId or token
         clean = line.strip()
-        if len(clean) > 8 and " " not in clean:
-            return "Classplus_Stream", clean
+        # Must not be separator lines (e.g. ====, ----, ****) and must contain alphanumeric chars
+        if not re.search(r'[a-zA-Z0-9]', clean):
+            return "", ""
+        if len(clean) > 8 and " " not in clean and not set(clean).issubset(set("=-_~*#")):
+            if clean.startswith("U2Fsd") or len(re.findall(r'[a-zA-Z0-9]', clean)) >= 8:
+                return "Classplus_Stream", clean
         return "", ""
 
 
@@ -435,23 +472,30 @@ async def download_video(url, cmd, name):
     raise Exception(f"Video download failed or output file not found for: {name}")
 
 
-async def send_doc(bot: Client, m: Message, cc, ka, cc1, prog, count, name):
+async def send_doc(bot: Client, m: Message, cc, ka, cc1, prog, count, name, target_chat_id=None):
+    dest_chat = target_chat_id if target_chat_id else m.chat.id
     reply = await m.reply_text(f"Uploading » `{name}`")
-    time.sleep(1)
-    await m.reply_document(ka, caption=cc1)
-    await reply.delete(True)
-    if os.path.isfile(ka):
+    await asyncio.sleep(1)
+    try:
+        await bot.send_document(chat_id=dest_chat, document=ka, caption=cc1, parse_mode=ParseMode.HTML)
+    finally:
         try:
-            os.remove(ka)
+            await reply.delete(True)
         except Exception:
             pass
+        if os.path.isfile(ka):
+            try:
+                os.remove(ka)
+            except Exception:
+                pass
 
 
-async def send_vid(bot: Client, m: Message, cc, filename, thumb, name, prog):
+async def send_vid(bot: Client, m: Message, cc, filename, thumb, name, prog, target_chat_id=None):
     """Sends video to Telegram with duration, resolution, thumbnail, and live progress bar."""
     if not os.path.isfile(filename):
         raise Exception(f"Video file to upload does not exist: {filename}")
 
+    dest_chat = target_chat_id if target_chat_id else m.chat.id
     dur = int(duration(filename))
     width, height = get_video_resolution(filename)
 
@@ -481,9 +525,11 @@ async def send_vid(bot: Client, m: Message, cc, filename, thumb, name, prog):
     start_time = time.time()
 
     try:
-        await m.reply_video(
-            filename,
+        await bot.send_video(
+            chat_id=dest_chat,
+            video=filename,
             caption=cc,
+            parse_mode=ParseMode.HTML,
             supports_streaming=True,
             height=height,
             width=width,
@@ -492,11 +538,14 @@ async def send_vid(bot: Client, m: Message, cc, filename, thumb, name, prog):
             progress=progress_bar,
             progress_args=(reply, start_time)
         )
-    except Exception:
+    except Exception as err:
+        logger.warning(f"send_video to {dest_chat} failed ({err}), falling back to send_document...")
         # Fallback to document upload if video streaming/format is rejected
-        await m.reply_document(
-            filename,
+        await bot.send_document(
+            chat_id=dest_chat,
+            document=filename,
             caption=cc,
+            parse_mode=ParseMode.HTML,
             thumb=thumbnail,
             progress=progress_bar,
             progress_args=(reply, start_time)

@@ -31,6 +31,7 @@ from pyromod import listen
 from subprocess import getstatusoutput
 
 from pyrogram import Client, filters
+from pyrogram.enums import ParseMode
 from pyrogram.types import (
     Message,
     InlineKeyboardButton,
@@ -63,18 +64,25 @@ bot = Client(
 # Telegram Bot Command definitions
 USER_BOT_COMMANDS = [
     BotCommand("start", "Start the bot & check status"),
+    BotCommand("upload", "Batch download from .txt file"),
+    BotCommand("setchannel", "Set default upload channel/chat"),
+    BotCommand("mychannel", "Check current upload channel"),
+    BotCommand("clearchannel", "Reset upload channel to DM"),
     BotCommand("cookie", "Set/Upload YouTube cookies.txt"),
     BotCommand("ytdl", "Download YouTube video using cookies"),
     BotCommand("extractcptxt", "Extract Classplus course to .txt (Free & Unlimited)"),
     BotCommand("myplan", "Check subscription & free quota"),
     BotCommand("dl", "Download single video/stream URL"),
-    BotCommand("upload", "Batch download from .txt file"),
     BotCommand("cp", "Classplus DRM downloader"),
     BotCommand("help", "Help guide & supported sites"),
 ]
 
 ADMIN_BOT_COMMANDS = [
     BotCommand("start", "Start bot & control panel"),
+    BotCommand("upload", "Batch download from .txt"),
+    BotCommand("setchannel", "Set default upload channel/chat"),
+    BotCommand("mychannel", "Check current upload channel"),
+    BotCommand("clearchannel", "Reset upload channel to DM"),
     BotCommand("cookie", "Set/Upload YouTube cookies.txt"),
     BotCommand("ytdl", "Download YouTube video using cookies"),
     BotCommand("extractcptxt", "Extract CP course to .txt (Free & Unlimited)"),
@@ -86,7 +94,6 @@ ADMIN_BOT_COMMANDS = [
     BotCommand("stop", "Restart bot process"),
     BotCommand("myplan", "Check account plan"),
     BotCommand("dl", "Download single video/stream"),
-    BotCommand("upload", "Batch download from .txt"),
     BotCommand("cp", "Classplus DRM downloader"),
     BotCommand("help", "Help guide & instructions"),
 ]
@@ -509,6 +516,73 @@ async def restart_handler(_, m: Message):
 
 
 # =========================================================================
+# Channel Destination Settings (/setchannel, /mychannel, /clearchannel)
+# =========================================================================
+
+@bot.on_message(filters.command(["setchannel", "setdump", "channel"]))
+async def set_channel_handler(bot: Client, m: Message):
+    """Sets a default dump channel/chat for uploading batches and videos."""
+    user_id = m.from_user.id
+    parts = m.text.split(maxsplit=1)
+
+    if len(parts) < 2:
+        curr_ch = db.get_user_dump_channel(user_id)
+        curr_text = f"<code>{curr_ch}</code>" if curr_ch else "<i>Not set (Default: This chat)</i>"
+        await m.reply_text(
+            f"📢 <b>Default Upload Channel Settings</b>\n\n"
+            f"📌 <b>Current Channel:</b> {curr_text}\n\n"
+            f"👉 <b>How to set a Channel:</b>\n"
+            f"1. Add this bot as an <b>Admin</b> in your channel with <b>Post Messages</b> permission.\n"
+            f"2. Send: <code>/setchannel -100xxxxxxxxxx</code> (Channel ID)\n"
+            f"   or <code>/setchannel @YourChannel</code> (Public Username)\n\n"
+            f"💡 To reset back to private chat, use <code>/clearchannel</code>"
+        )
+        return
+
+    raw_ch = parts[1].strip()
+    try:
+        target_val = int(raw_ch) if (raw_ch.startswith("-100") or raw_ch.startswith("-") or raw_ch.isdigit()) else raw_ch
+        test_chat = await bot.get_chat(target_val)
+        db.set_user_dump_channel(user_id, str(test_chat.id))
+        title = test_chat.title or test_chat.username or str(test_chat.id)
+        await m.reply_text(
+            f"✅ <b>Default Upload Channel Saved!</b>\n\n"
+            f"📢 <b>Channel:</b> <b>{title}</b>\n"
+            f"🆔 <b>ID:</b> <code>{test_chat.id}</code>\n\n"
+            f"✨ <i>All batches and single downloads will now be uploaded to this channel!</i>"
+        )
+    except Exception as ex:
+        await m.reply_text(
+            f"❌ <b>Failed to set channel:</b> <code>{ex}</code>\n\n"
+            f"Please ensure:\n"
+            f"1. Bot is added to the channel as an <b>Admin</b>.\n"
+            f"2. Bot has <b>Post Messages</b> permission."
+        )
+
+
+@bot.on_message(filters.command(["mychannel", "getchannel"]))
+async def my_channel_handler(bot: Client, m: Message):
+    """View current default upload channel."""
+    curr_ch = db.get_user_dump_channel(m.from_user.id)
+    if not curr_ch:
+        await m.reply_text("ℹ️ <b>No default channel set.</b> Uploads will be sent directly to this chat.\nUse <code>/setchannel <id></code> to configure.")
+        return
+    try:
+        target_val = int(curr_ch) if (curr_ch.startswith("-100") or curr_ch.startswith("-") or curr_ch.isdigit()) else curr_ch
+        ch = await bot.get_chat(target_val)
+        await m.reply_text(f"📢 <b>Current Upload Channel:</b>\n\n📛 <b>Title:</b> <b>{ch.title}</b>\n🆔 <b>ID:</b> <code>{ch.id}</code>")
+    except Exception:
+        await m.reply_text(f"📢 <b>Current Upload Channel ID:</b> <code>{curr_ch}</code>")
+
+
+@bot.on_message(filters.command(["clearchannel", "remchannel", "delchannel"]))
+async def clear_channel_handler(bot: Client, m: Message):
+    """Clears default upload channel, reverting uploads back to private chat."""
+    db.set_user_dump_channel(m.from_user.id, "")
+    await m.reply_text("🗑️ <b>Default upload channel cleared!</b> Future downloads will be uploaded directly in this chat.")
+
+
+# =========================================================================
 # Core Downloader & Video Processor
 # =========================================================================
 
@@ -520,13 +594,15 @@ async def process_single_video(
     raw_q: str,
     token: str = "no",
     thumb: str = "no",
-    caption_extra: str = ""
+    caption_extra: str = "",
+    target_chat_id = None
 ):
     """
     Core downloader & uploader for any single stream or video link:
     Enforces membership & free limits, and downloads Classplus DRM, PW, YouTube, etc.
     """
     user_id = m.from_user.id
+    dest_chat = target_chat_id if target_chat_id else (db.get_user_dump_channel(user_id) or m.chat.id)
 
     # 1. Check membership access
     allowed, rem, msg = db.check_access(user_id, count=1)
@@ -540,6 +616,41 @@ async def process_single_video(
     resolved_url = clean_url
     cp_keys = list(manual_keys)
     media_type = "Direct Stream / Video"
+
+    # Format Name & Captions
+    clean_name = re.sub(r'[\\/*?:"<>|]', '', raw_name).strip().rstrip(". ")[:65]
+    if not clean_name:
+        clean_name = "Download"
+    filename_base = f"001) {clean_name}"
+
+    caption_video = Ashu.format_video_caption("001", clean_name, "Single Download", caption_extra, media_type)
+    caption_doc = Ashu.format_doc_caption("001", clean_name, "Single Download", caption_extra)
+
+    # Handle direct PDFs / documents FIRST (before video platform checks)
+    is_doc = (
+        ".pdf" in resolved_url.lower()
+        or urlparse(resolved_url).path.lower().endswith(('.pdf', '.epub', '.zip', '.doc', '.docx', '.xlsx', '.ppt', '.pptx'))
+        or clean_name.lower().endswith(('.pdf', '.epub', '.zip', '.doc', '.docx'))
+    ) and "youtu" not in resolved_url.lower()
+
+    if is_doc:
+        try:
+            await status_msg.edit(f"📥 **Downloading Document:** `{clean_name}`...")
+            ka = await helper.download(resolved_url, filename_base)
+            await helper.send_doc(bot, m, caption_doc, ka, caption_doc, status_msg, 1, clean_name, target_chat_id=dest_chat)
+            await status_msg.delete(True)
+            
+            # Increment downloads if free user
+            if not db.is_paid(user_id):
+                new_used = db.increment_downloads(user_id, 1)
+                rem_left = max(0, FREE_LIMIT - new_used)
+                await m.reply_text(f"✅ **Document Uploaded!**\n📊 **Free Quota:** `{new_used} / {FREE_LIMIT}` used ({rem_left} free downloads left).")
+            else:
+                await m.reply_text("✅ **Document Downloaded & Uploaded Successfully!**")
+            return
+        except Exception as e:
+            await status_msg.edit(f"❌ **Document download failed:**\n`{str(e)}`")
+            return
 
     # 1. Google Drive handling
     if "drive.google.com" in resolved_url:
@@ -587,36 +698,6 @@ async def process_single_video(
         media_type = "Careerwill / CloudFront"
         cid = resolved_url.split("/")[-2]
         resolved_url = f"https://d26g5bnklkwsh4.cloudfront.net/{cid}/master.m3u8"
-
-    # Format Name & Captions
-    clean_name = re.sub(r'[\\/*?:"<>|]', '', raw_name).strip()[:65]
-    if not clean_name:
-        clean_name = "Video_Download"
-    filename_base = f"001) {clean_name}"
-
-    mr_suffix = f" {caption_extra}" if caption_extra and caption_extra.lower() != "default" else ""
-    caption_video = f'**[ 🎥 ] Vid_ID:** 001.** {clean_name}{mr_suffix}.mkv\n✉️ **Title:** `{clean_name}`\n⚡ **Type:** `{media_type}`'
-    caption_doc = f'**[ 📁 ] Doc_ID:** 001. {clean_name}{mr_suffix}\n✉️ **Title:** `{clean_name}`'
-
-    # Handle direct PDFs / documents
-    if ".pdf" in resolved_url.lower() or (urlparse(resolved_url).path.lower().endswith(('.pdf', '.epub', '.zip')) and "youtu" not in resolved_url):
-        try:
-            await status_msg.edit(f"📥 **Downloading Document:** `{clean_name}`...")
-            ka = await helper.download(resolved_url, filename_base)
-            await helper.send_doc(bot, m, caption_doc, ka, caption_doc, status_msg, 1, clean_name)
-            await status_msg.delete(True)
-            
-            # Increment downloads if free user
-            if not db.is_paid(user_id):
-                new_used = db.increment_downloads(user_id, 1)
-                rem_left = max(0, FREE_LIMIT - new_used)
-                await m.reply_text(f"✅ **Document Uploaded!**\n📊 **Free Quota:** `{new_used} / {FREE_LIMIT}` used ({rem_left} free downloads left).")
-            else:
-                await m.reply_text("✅ **Document Downloaded & Uploaded Successfully!**")
-            return
-        except Exception as e:
-            await status_msg.edit(f"❌ **Document download failed:**\n`{str(e)}`")
-            return
 
     # Check quality formatting for yt-dlp & YouTube
     is_yt = yt_manager.is_youtube_url(resolved_url)
@@ -669,7 +750,8 @@ async def process_single_video(
         else:
             res_file = await helper.download_video(resolved_url, cmd, filename_base)
 
-        await helper.send_vid(bot, m, caption_video, res_file, thumb, filename_base, status_msg)
+        caption_video = Ashu.format_video_caption("001", clean_name, "Single Download", caption_extra, media_type)
+        await helper.send_vid(bot, m, caption_video, res_file, thumb, filename_base, status_msg, target_chat_id=dest_chat)
 
         # Increment downloads count for free users
         if not db.is_paid(user_id):
@@ -682,6 +764,13 @@ async def process_single_video(
             )
         else:
             await m.reply_text("✅ **Successfully Done!**")
+
+    except Exception as e:
+        await m.reply_text(
+            f"⚠️ **Downloading Interrupted:**\n`{str(e)}`\n\n"
+            f"📝 **Name:** `{clean_name}`\n"
+            f"🔗 **Link:** `{resolved_url[:120]}`"
+        )
 
     except Exception as e:
         await m.reply_text(
@@ -1178,12 +1267,58 @@ async def handle_batch_txt(bot: Client, m: Message, file_path: str):
             await m.reply_text(
                 f"ℹ️ **Free User Quota Notice:**\n\n"
                 f"This file has **{len(items)} links**, but you have only **{rem} free downloads remaining** (out of {FREE_LIMIT}).\n"
-                f"The bot will download the first **{rem} videos**.\n\n"
+                f"The bot will download the first **{rem} items**.\n\n"
                 f"💳 Upgrade to **Paid Membership** for unlimited downloads!"
             )
             items = items[:rem]
 
-    # 1. Starting Index
+    # 1. Upload Destination (Target Channel)
+    saved_ch = db.get_user_dump_channel(user_id)
+    ch_prompt = (
+        f"📢 <b>Upload Destination (Target Channel) :</b>\n\n"
+        f"Where would you like to upload the downloaded batch?\n"
+    )
+    if saved_ch:
+        ch_prompt += (
+            f"📌 <b>Saved Default Channel:</b> <code>{saved_ch}</code>\n"
+            f"• Send <code>ok</code> (or <code>yes</code>) to use this saved channel\n"
+        )
+    ch_prompt += (
+        f"• Send <b>Channel ID</b> (e.g. <code>-100xxxxxxxxxx</code>)\n"
+        f"• Send <b>Channel Username</b> (e.g. <code>@MyBatchChannel</code>)\n"
+        f"• Or send <code>this</code> (or <code>here</code>) to upload right here in this chat!\n\n"
+        f"<i>💡 Note: If you choose a Channel, make sure this bot is added as an <b>Admin</b> with <b>Post Messages</b> permission!</i>"
+    )
+
+    await editable.edit(ch_prompt)
+    input_ch: Message = await bot.listen(editable.chat.id)
+    raw_ch = (input_ch.text or "").strip()
+    await input_ch.delete(True)
+
+    dest_chat = m.chat.id
+    dest_name = "This Chat"
+
+    if raw_ch.lower() in ("ok", "yes", "default", "saved") and saved_ch:
+        raw_ch = saved_ch
+
+    if raw_ch.lower() not in ("this", "here", "no", "me", "0", "self", "chat", ""):
+        try:
+            target_val = int(raw_ch) if (raw_ch.startswith("-100") or raw_ch.startswith("-") or raw_ch.isdigit()) else raw_ch
+            test_chat = await bot.get_chat(target_val)
+            dest_chat = test_chat.id
+            dest_name = test_chat.title or test_chat.username or str(dest_chat)
+            db.set_user_dump_channel(user_id, str(dest_chat))
+            await m.reply_text(f"✅ <b>Target Channel Selected:</b> <b>{dest_name}</b> (<code>{dest_chat}</code>)")
+        except Exception as ex:
+            await m.reply_text(
+                f"⚠️ <b>Could not access channel <code>{raw_ch}</code>!</b>\n"
+                f"<i>Error: {ex}</i>\n\n"
+                f"👉 <b>Defaulting to upload in this chat.</b>"
+            )
+            dest_chat = m.chat.id
+            dest_name = "This Chat"
+
+    # 2. Starting Index
     await editable.edit(
         f"📋 **Found {len(items)} Links to process!**\n\n"
         f"🔢 **Send the number from where you want to start downloading:**\n"
@@ -1199,32 +1334,32 @@ async def handle_batch_txt(bot: Client, m: Message, file_path: str):
     except Exception:
         start_idx = 1
 
-    # 2. Batch Name
+    # 3. Batch Name
     await editable.edit("📝 **Please send your Batch Name:**")
     input1: Message = await bot.listen(editable.chat.id)
     batch_name = input1.text.strip()
     await input1.delete(True)
 
-    # 3. Quality
+    # 4. Quality
     await editable.edit(Ashu.Q1_TEXT)
     input2: Message = await bot.listen(editable.chat.id)
     raw_q = input2.text.strip()
     await input2.delete(True)
 
-    # 4. Caption
+    # 5. Caption
     await editable.edit(Ashu.C1_TEXT)
     input3: Message = await bot.listen(editable.chat.id)
     raw_c = input3.text.strip()
     await input3.delete(True)
     mr_suffix = f" {raw_c}" if raw_c and raw_c.lower() != "default" and raw_c != "Robin" else ""
 
-    # 5. Token for Classplus / PW
+    # 6. Token for Classplus / PW
     await editable.edit("🔑 **Enter Your PW/Classplus Working Token (or send `no`):**")
     input4: Message = await bot.listen(editable.chat.id)
     working_token = input4.text.strip()
     await input4.delete(True)
 
-    # 6. Thumbnail
+    # 7. Thumbnail
     await editable.edit(Ashu.T1_TEXT)
     input6: Message = await bot.listen(editable.chat.id)
     thumb_input = input6.text.strip()
@@ -1259,6 +1394,57 @@ async def handle_batch_txt(bot: Client, m: Message, file_path: str):
         url = clean_url
         cp_keys = list(manual_keys)
         media_type = "Stream / Video"
+
+        clean_title = re.sub(r'[\\/*?:"<>|]', '', raw_title).strip().rstrip(". ")[:65]
+        if not clean_title:
+            clean_title = f"Item_{str(count).zfill(3)}"
+        name = f"{str(count).zfill(3)}) {clean_title}"
+
+        # Beautiful styled captions for Video and Document
+        cc = Ashu.format_video_caption(str(count).zfill(3), clean_title, batch_name, raw_c, media_type)
+        cc1 = Ashu.format_doc_caption(str(count).zfill(3), clean_title, batch_name, raw_c)
+
+        # Handling PDFs / Docs FIRST (before any video platform checks)
+        is_doc = (
+            ".pdf" in url.lower()
+            or urlparse(url).path.lower().endswith(('.pdf', '.epub', '.zip', '.doc', '.docx', '.xlsx', '.ppt', '.pptx'))
+            or clean_title.lower().endswith(('.pdf', '.epub', '.zip', '.doc', '.docx'))
+        ) and "youtu" not in url.lower()
+
+        if is_doc:
+            ka = None
+            try:
+                ka = await helper.download(url, name)
+                await bot.send_document(chat_id=dest_chat, document=ka, caption=cc1, parse_mode=ParseMode.HTML)
+                count += 1
+                success_count += 1
+                if not db.is_paid(user_id):
+                    db.increment_downloads(user_id, 1)
+            except FloodWait as e:
+                await asyncio.sleep(e.value)
+                try:
+                    if ka and os.path.isfile(ka):
+                        await bot.send_document(chat_id=dest_chat, document=ka, caption=cc1, parse_mode=ParseMode.HTML)
+                        count += 1
+                        success_count += 1
+                        if not db.is_paid(user_id):
+                            db.increment_downloads(user_id, 1)
+                except Exception as err:
+                    await m.reply_text(f"⚠️ **Doc Send Error ({name}):** `{err}`")
+                    fail_count += 1
+                    count += 1
+            except Exception as e:
+                await m.reply_text(f"⚠️ **Doc Download Error ({name}):** `{e}`")
+                fail_count += 1
+                count += 1
+            finally:
+                if ka and os.path.isfile(ka):
+                    try:
+                        os.remove(ka)
+                    except Exception:
+                        pass
+                await asyncio.sleep(1)
+            continue
 
         # 1. Drive
         if "drive.google.com" in url or "file/d/" in url:
@@ -1316,36 +1502,6 @@ async def handle_batch_txt(bot: Client, m: Message, file_path: str):
             cid = url.split("/")[-2]
             url = f"https://d26g5bnklkwsh4.cloudfront.net/{cid}/master.m3u8"
 
-        clean_title = re.sub(r'[\\/*?:"<>|]', '', raw_title).strip()[:65]
-        if not clean_title:
-            clean_title = f"Lecture_{str(count).zfill(3)}"
-        name = f"{str(count).zfill(3)}) {clean_title}"
-
-        cc = f'**[ 🎥 ] Vid_ID:** {str(count).zfill(3)}.** {clean_title}{mr_suffix}.mkv\n✉️ **Batch:** `{batch_name}`'
-        cc1 = f'**[ 📁 ] Doc_ID:** {str(count).zfill(3)}. {clean_title}{mr_suffix}\n✉️ **Batch:** `{batch_name}`'
-
-        # Handling PDFs / Docs
-        if ".pdf" in url.lower() or (urlparse(url).path.lower().endswith(('.pdf', '.epub', '.zip')) and "youtu" not in url):
-            try:
-                ka = await helper.download(url, name)
-                await bot.send_document(chat_id=m.chat.id, document=ka, caption=cc1)
-                count += 1
-                success_count += 1
-                if not db.is_paid(user_id):
-                    db.increment_downloads(user_id, 1)
-                if os.path.isfile(ka):
-                    os.remove(ka)
-                await asyncio.sleep(1)
-            except FloodWait as e:
-                await asyncio.sleep(e.value)
-                continue
-            except Exception as e:
-                await m.reply_text(f"⚠️ **Doc Download Error ({name}):** `{e}`")
-                fail_count += 1
-                count += 1
-                continue
-            continue
-
         # Handling Videos (including YouTube with cookies)
         if yt_manager.is_youtube_url(url):
             ytf = yt_manager.build_yt_format_string(raw_q)
@@ -1394,7 +1550,7 @@ async def handle_batch_txt(bot: Client, m: Message, file_path: str):
             else:
                 res_file = await helper.download_video(url, cmd, name)
 
-            await helper.send_vid(bot, m, cc, res_file, thumb, name, prog)
+            await helper.send_vid(bot, m, cc, res_file, thumb, name, prog, target_chat_id=dest_chat)
             count += 1
             success_count += 1
 
@@ -1416,11 +1572,14 @@ async def handle_batch_txt(bot: Client, m: Message, file_path: str):
             count += 1
             continue
 
+    dest_display = f"Channel <b>{dest_name}</b> (<code>{dest_chat}</code>)" if dest_chat != m.chat.id else "This Chat"
     await m.reply_text(
-        f"✅ **Batch Processing Completed!**\n\n"
-        f"📊 **Total Processed:** `{len(items)}`\n"
-        f"✨ **Successful:** `{success_count}`\n"
-        f"❌ **Failed/Skipped:** `{fail_count}`"
+        f"✅ <b>Batch Processing Completed!</b>\n\n"
+        f"📍 <b>Uploaded To:</b> {dest_display}\n"
+        f"📊 <b>Total Processed:</b> <code>{len(items)}</code>\n"
+        f"✨ <b>Successful:</b> <code>{success_count}</code>\n"
+        f"❌ <b>Failed/Skipped:</b> <code>{fail_count}</code>",
+        parse_mode=ParseMode.HTML
     )
 
 

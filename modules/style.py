@@ -9,12 +9,15 @@ I can download and stream almost **ANY** video or stream link, including:
 📑 **Batch Downloads:** Process 100+ links sequentially from any `.txt` file!
 
 ✦ **Available Commands:**
+• `/upload` - Batch download wizard from `.txt`
+• `/setchannel` - Set target Telegram channel for batch uploads
+• `/mychannel` - View current upload channel
+• `/clearchannel` - Reset upload channel to private chat
 • `/cookie` - Set / upload YouTube `cookies.txt` (bypasses bot blocks!)
 • `/ytdl` - YouTube video downloader (uses saved cookies)
 • `/extractcptxt` - Extract full Classplus course to `.txt` (Free & Unlimited!)
 • `/myplan` - Check subscription status & remaining downloads
 • `/dl` - Single video / stream downloader
-• `/upload` - Batch download wizard from `.txt`
 • `/cp` - Classplus DRM/Non-DRM downloader
 • `/help` - Complete guide & instructions
 
@@ -130,3 +133,43 @@ Eg » `https://graph.org/file/698599feb76711fa080f6.jpg`
 ᴛᴏ ɢᴇɴᴇʀᴀᴛᴇ ᴛʜᴜᴍʙɴᴀɪʟ ᴜʀʟ ᴜsᴇ ᴛʜɪs ʙᴏᴛ - @FileToUrlX_Bot 
 ➤ sᴇɴᴅ ɪᴍᴀɢᴇ ɪɴ ʙᴏᴛ
 ➤ Reply `/telegraph`</b>"""
+
+    @staticmethod
+    def format_video_caption(index: str, title: str, batch: str = "", extra: str = "", media_type: str = "") -> str:
+        clean_title = (title or "Video Lecture").strip()
+        caption_lines = [
+            f"🎬 <b>Title :</b> <code>{clean_title}</code>",
+            f"🔢 <b>Index :</b> <code>{index}</code>"
+        ]
+        if batch and batch.lower() != "default":
+            caption_lines.append(f"📚 <b>Batch :</b> <code>{batch}</code>")
+        if media_type:
+            caption_lines.append(f"⚡ <b>Type :</b> <code>{media_type}</code>")
+        if extra and extra.lower() != "default" and extra != "Robin":
+            caption_lines.append(f"💬 <b>Note :</b> {extra}")
+
+        body = "\n".join(f"├ {line}" for line in caption_lines)
+        return (
+            f"╭─⌯══ 🎬 <b>𝐕𝐈𝐃𝐄𝐎 𝐋𝐄𝐂𝐓𝐔𝐑𝐄</b> ══⌯──★\n"
+            f"{body}\n"
+            f"╰─══ ✪ @Opleech_WD ✪ ══─★"
+        )
+
+    @staticmethod
+    def format_doc_caption(index: str, title: str, batch: str = "", extra: str = "") -> str:
+        clean_title = (title or "Study Material").strip()
+        caption_lines = [
+            f"📄 <b>Title :</b> <code>{clean_title}</code>",
+            f"🔢 <b>Index :</b> <code>{index}</code>"
+        ]
+        if batch and batch.lower() != "default":
+            caption_lines.append(f"📚 <b>Batch :</b> <code>{batch}</code>")
+        if extra and extra.lower() != "default" and extra != "Robin":
+            caption_lines.append(f"💬 <b>Note :</b> {extra}")
+
+        body = "\n".join(f"├ {line}" for line in caption_lines)
+        return (
+            f"╭─⌯══ 📁 <b>𝐒𝐓𝐔𝐃𝐘 𝐌𝐀𝐓𝐄𝐑𝐈𝐀𝐋</b> ══⌯──★\n"
+            f"{body}\n"
+            f"╰─══ ✪ @Opleech_WD ✪ ══─★"
+        )

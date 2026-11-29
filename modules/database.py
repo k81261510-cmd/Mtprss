@@ -33,12 +33,31 @@ def init_db():
         """)
         conn.commit()
 
-        # Check if expiry_date column exists (schema migration)
+        # Check if expiry_date and dump_channel columns exist (schema migration)
         cursor.execute("PRAGMA table_info(users)")
         columns = [row[1] for row in cursor.fetchall()]
         if "expiry_date" not in columns:
             cursor.execute("ALTER TABLE users ADD COLUMN expiry_date TEXT DEFAULT ''")
             conn.commit()
+        if "dump_channel" not in columns:
+            cursor.execute("ALTER TABLE users ADD COLUMN dump_channel TEXT DEFAULT ''")
+            conn.commit()
+
+        # Batch download progress tracking table (for resuming batches)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS batch_progress (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER,
+                channel_id TEXT,
+                batch_hash TEXT,
+                batch_name TEXT,
+                last_index INTEGER DEFAULT 0,
+                total_items INTEGER DEFAULT 0,
+                updated_at TEXT,
+                UNIQUE(user_id, channel_id, batch_hash)
+            )
+        """)
+        conn.commit()
 
         conn.close()
     except Exception as e:
@@ -47,6 +66,43 @@ def init_db():
 
 # Initialize DB on load
 init_db()
+
+
+def set_user_dump_channel(user_id: int, channel: str) -> bool:
+    """Sets default target dump channel/chat for a user."""
+    try:
+        conn = get_connection()
+        cursor = conn.cursor()
+        user_id = int(user_id)
+        cursor.execute("SELECT user_id FROM users WHERE user_id = ?", (user_id,))
+        if cursor.fetchone():
+            cursor.execute("UPDATE users SET dump_channel = ? WHERE user_id = ?", (str(channel).strip(), user_id))
+        else:
+            now_str = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
+            cursor.execute(
+                "INSERT INTO users (user_id, is_paid, downloads_used, dump_channel, updated_at) VALUES (?, 0, 0, ?, ?)",
+                (user_id, str(channel).strip(), now_str)
+            )
+        conn.commit()
+        conn.close()
+        return True
+    except Exception as e:
+        logger.error(f"Error setting dump_channel for {user_id}: {e}")
+        return False
+
+
+def get_user_dump_channel(user_id: int) -> str:
+    """Gets default target dump channel/chat for a user."""
+    try:
+        conn = get_connection()
+        cursor = conn.cursor()
+        cursor.execute("SELECT dump_channel FROM users WHERE user_id = ?", (int(user_id),))
+        row = cursor.fetchone()
+        conn.close()
+        return str(row[0]) if row and row[0] else ""
+    except Exception as e:
+        logger.error(f"Error getting dump_channel for {user_id}: {e}")
+        return ""
 
 
 def get_expiry_info(expiry_str: str) -> tuple[bool, str, int]:
