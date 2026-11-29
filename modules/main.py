@@ -1228,6 +1228,45 @@ async def download_command_handler(bot: Client, m: Message):
         await handle_direct_link(bot, m, raw_url)
 
 
+async def notify_failure(
+    bot: Client,
+    m: Message,
+    dest_chat,
+    index: int,
+    title: str,
+    batch_name: str,
+    url: str,
+    reason: str
+):
+    """Sends a formatted failure alert to BOTH user's DM and target channel with index and URL."""
+    fail_text = (
+        f"⚠️ <b>[ DOWNLOAD FAILED ALERT ]</b> ⚠️\n\n"
+        f"🔢 <b>Index No :</b> <code>{str(index).zfill(3)}</code>\n"
+        f"📝 <b>Title :</b> <code>{title}</code>\n"
+        f"📚 <b>Batch :</b> <code>{batch_name}</code>\n"
+        f"❌ <b>Reason :</b> <code>{str(reason)[:200]}</code>\n\n"
+        f"🔗 <b>Failed URL :</b>\n<code>{url}</code>"
+    )
+
+    # 1. Send to user's private bot chat
+    try:
+        await m.reply_text(fail_text, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+    except Exception as err:
+        logger.warning(f"Failed to send failure alert to DM: {err}")
+
+    # 2. Send to target channel if different from DM
+    if dest_chat and str(dest_chat) != str(m.chat.id):
+        try:
+            await bot.send_message(
+                chat_id=dest_chat,
+                text=fail_text,
+                parse_mode=ParseMode.HTML,
+                disable_web_page_preview=True
+            )
+        except Exception as err:
+            logger.warning(f"Failed to send failure alert to channel {dest_chat}: {err}")
+
+
 async def handle_batch_txt(bot: Client, m: Message, file_path: str):
     """Processes a batch .txt file containing links and names."""
     user_id = m.from_user.id
@@ -1318,27 +1357,66 @@ async def handle_batch_txt(bot: Client, m: Message, file_path: str):
             dest_chat = m.chat.id
             dest_name = "This Chat"
 
+    # Check for previous progress on this batch & channel
+    batch_hash = helper.compute_batch_hash(items)
+    prev_prog = db.get_batch_progress(user_id, str(dest_chat), batch_hash)
+
+    default_start = 1
+    if prev_prog:
+        last_done = prev_prog["last_index"]
+        default_start = min(last_done + 1, len(items))
+        saved_batch_name = prev_prog.get("batch_name", "")
+        await m.reply_text(
+            f"🔄 <b>Previous Batch Progress Detected!</b>\n\n"
+            f"📚 <b>Batch :</b> <code>{saved_batch_name or 'Previous Batch'}</code>\n"
+            f"📍 <b>Channel :</b> <b>{dest_name}</b> (<code>{dest_chat}</code>)\n"
+            f"📊 <b>Already Uploaded :</b> <b>{last_done} / {len(items)}</b> items completed!\n"
+            f"🕒 <b>Last Activity :</b> <code>{prev_prog.get('updated_at', '')} UTC</code>\n\n"
+            f"👉 <b>Recommended Resume Index :</b> <code>{default_start}</code>",
+            parse_mode=ParseMode.HTML
+        )
+
     # 2. Starting Index
-    await editable.edit(
-        f"📋 **Found {len(items)} Links to process!**\n\n"
-        f"🔢 **Send the number from where you want to start downloading:**\n"
-        f"*(Default is `1`)*"
+    start_prompt = (
+        f"📋 <b>Found {len(items)} Links to process!</b>\n\n"
+        f"🔢 <b>Send the number from where you want to start downloading:</b>\n"
     )
+    if default_start > 1:
+        start_prompt += (
+            f"• Send <code>ok</code> (or <code>resume</code>) to continue from <b>Index {default_start}</b>\n"
+            f"• Or send <code>1</code> to restart from the beginning\n"
+            f"*(Default is <code>{default_start}</code>)*"
+        )
+    else:
+        start_prompt += f"*(Default is <code>1</code>)*"
+
+    await editable.edit(start_prompt)
     input0: Message = await bot.listen(editable.chat.id)
-    raw_start = input0.text.strip()
+    raw_start = (input0.text or "").strip()
     await input0.delete(True)
-    try:
-        start_idx = int(raw_start)
-        if start_idx < 1 or start_idx > len(items):
-            start_idx = 1
-    except Exception:
-        start_idx = 1
+
+    if raw_start.lower() in ("ok", "yes", "resume", "default", ""):
+        start_idx = default_start
+    else:
+        try:
+            start_idx = int(raw_start)
+            if start_idx < 1 or start_idx > len(items):
+                start_idx = default_start
+        except Exception:
+            start_idx = default_start
 
     # 3. Batch Name
-    await editable.edit("📝 **Please send your Batch Name:**")
+    b_prompt = "📝 <b>Please send your Batch Name:</b>"
+    if prev_prog and prev_prog.get("batch_name"):
+        b_prompt += f"\n*(Send <code>ok</code> to keep <code>{prev_prog['batch_name']}</code>)*"
+    await editable.edit(b_prompt)
     input1: Message = await bot.listen(editable.chat.id)
-    batch_name = input1.text.strip()
+    raw_bname = (input1.text or "").strip()
     await input1.delete(True)
+    if raw_bname.lower() in ("ok", "default", "") and prev_prog and prev_prog.get("batch_name"):
+        batch_name = prev_prog["batch_name"]
+    else:
+        batch_name = raw_bname or "Batch_Download"
 
     # 4. Quality
     await editable.edit(Ashu.Q1_TEXT)
@@ -1416,8 +1494,9 @@ async def handle_batch_txt(bot: Client, m: Message, file_path: str):
             try:
                 ka = await helper.download(url, name)
                 await bot.send_document(chat_id=dest_chat, document=ka, caption=cc1, parse_mode=ParseMode.HTML)
-                count += 1
                 success_count += 1
+                db.save_batch_progress(user_id, str(dest_chat), batch_hash, batch_name, count, len(items))
+                count += 1
                 if not db.is_paid(user_id):
                     db.increment_downloads(user_id, 1)
             except FloodWait as e:
@@ -1425,17 +1504,20 @@ async def handle_batch_txt(bot: Client, m: Message, file_path: str):
                 try:
                     if ka and os.path.isfile(ka):
                         await bot.send_document(chat_id=dest_chat, document=ka, caption=cc1, parse_mode=ParseMode.HTML)
-                        count += 1
                         success_count += 1
+                        db.save_batch_progress(user_id, str(dest_chat), batch_hash, batch_name, count, len(items))
+                        count += 1
                         if not db.is_paid(user_id):
                             db.increment_downloads(user_id, 1)
                 except Exception as err:
-                    await m.reply_text(f"⚠️ **Doc Send Error ({name}):** `{err}`")
+                    await notify_failure(bot, m, dest_chat, count, clean_title, batch_name, url, str(err))
                     fail_count += 1
+                    db.save_batch_progress(user_id, str(dest_chat), batch_hash, batch_name, count, len(items))
                     count += 1
             except Exception as e:
-                await m.reply_text(f"⚠️ **Doc Download Error ({name}):** `{e}`")
+                await notify_failure(bot, m, dest_chat, count, clean_title, batch_name, url, str(e))
                 fail_count += 1
+                db.save_batch_progress(user_id, str(dest_chat), batch_hash, batch_name, count, len(items))
                 count += 1
             finally:
                 if ka and os.path.isfile(ka):
@@ -1479,8 +1561,9 @@ async def handle_batch_txt(bot: Client, m: Message, file_path: str):
                     cp_keys.extend(sign_res.get("keys", []))
                     media_type = sign_res.get("media_type", "Classplus Video")
                 else:
-                    await m.reply_text(f"⚠️ **Classplus Sign Error on item {count}:** `{sign_res.get('error')}`\nSkipping: `{raw_title}`")
+                    await notify_failure(bot, m, dest_chat, count, clean_title, batch_name, url, sign_res.get('error', 'Signing failed'))
                     fail_count += 1
+                    db.save_batch_progress(user_id, str(dest_chat), batch_hash, batch_name, count, len(items))
                     count += 1
                     continue
             else:
@@ -1551,8 +1634,9 @@ async def handle_batch_txt(bot: Client, m: Message, file_path: str):
                 res_file = await helper.download_video(url, cmd, name)
 
             await helper.send_vid(bot, m, cc, res_file, thumb, name, prog, target_chat_id=dest_chat)
-            count += 1
             success_count += 1
+            db.save_batch_progress(user_id, str(dest_chat), batch_hash, batch_name, count, len(items))
+            count += 1
 
             # Increment downloads count for free users
             if not db.is_paid(user_id):
@@ -1567,10 +1651,15 @@ async def handle_batch_txt(bot: Client, m: Message, file_path: str):
                 await prog.delete(True)
             except Exception:
                 pass
-            await m.reply_text(f"⚠️ **Error on {name}:**\n`{str(e)}`\n\nContinuing with next video...")
+            await notify_failure(bot, m, dest_chat, count, clean_title, batch_name, url, str(e))
             fail_count += 1
+            db.save_batch_progress(user_id, str(dest_chat), batch_hash, batch_name, count, len(items))
             count += 1
             continue
+
+    # If the batch completed entirely to the end, clear the saved progress
+    if count > len(items):
+        db.clear_batch_progress(user_id, str(dest_chat), batch_hash)
 
     dest_display = f"Channel <b>{dest_name}</b> (<code>{dest_chat}</code>)" if dest_chat != m.chat.id else "This Chat"
     await m.reply_text(

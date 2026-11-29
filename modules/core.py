@@ -4,6 +4,7 @@ import glob
 import shutil
 import time
 import datetime
+import hashlib
 import aiohttp
 import aiofiles
 import asyncio
@@ -171,6 +172,14 @@ def parse_txt_line(line: str) -> tuple[str, str]:
             if clean.startswith("U2Fsd") or len(re.findall(r'[a-zA-Z0-9]', clean)) >= 8:
                 return "Classplus_Stream", clean
         return "", ""
+
+
+def compute_batch_hash(items: list) -> str:
+    """Computes a consistent 16-character MD5 fingerprint for a batch list of (title, url)."""
+    if not items:
+        return "empty_batch"
+    seed = "|".join(url for _, url in items[:25])
+    return hashlib.md5(seed.encode("utf-8", errors="ignore")).hexdigest()[:16]
 
 
 def extract_keys_from_url_string(text: str) -> tuple[str, list[str]]:

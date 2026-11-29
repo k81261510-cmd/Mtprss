@@ -105,6 +105,71 @@ def get_user_dump_channel(user_id: int) -> str:
         return ""
 
 
+def save_batch_progress(user_id: int, channel_id: str, batch_hash: str, batch_name: str, last_index: int, total_items: int) -> bool:
+    """Saves or updates batch progress index for a given user, channel, and batch hash."""
+    try:
+        conn = get_connection()
+        cursor = conn.cursor()
+        now_str = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
+        cursor.execute("""
+            INSERT INTO batch_progress (user_id, channel_id, batch_hash, batch_name, last_index, total_items, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id, channel_id, batch_hash) DO UPDATE SET
+                batch_name = excluded.batch_name,
+                last_index = excluded.last_index,
+                total_items = excluded.total_items,
+                updated_at = excluded.updated_at
+        """, (int(user_id), str(channel_id), str(batch_hash), str(batch_name), int(last_index), int(total_items), now_str))
+        conn.commit()
+        conn.close()
+        return True
+    except Exception as e:
+        logger.error(f"Error saving batch_progress: {e}")
+        return False
+
+
+def get_batch_progress(user_id: int, channel_id: str, batch_hash: str) -> dict | None:
+    """Fetches previously saved batch progress if any exists."""
+    try:
+        conn = get_connection()
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT last_index, batch_name, total_items, updated_at
+            FROM batch_progress
+            WHERE user_id = ? AND channel_id = ? AND batch_hash = ?
+        """, (int(user_id), str(channel_id), str(batch_hash)))
+        row = cursor.fetchone()
+        conn.close()
+        if row and row[0] > 0:
+            return {
+                "last_index": int(row[0]),
+                "batch_name": str(row[1]),
+                "total_items": int(row[2]),
+                "updated_at": str(row[3])
+            }
+        return None
+    except Exception as e:
+        logger.error(f"Error getting batch_progress: {e}")
+        return None
+
+
+def clear_batch_progress(user_id: int, channel_id: str, batch_hash: str) -> bool:
+    """Clears saved batch progress upon complete batch finish."""
+    try:
+        conn = get_connection()
+        cursor = conn.cursor()
+        cursor.execute("""
+            DELETE FROM batch_progress
+            WHERE user_id = ? AND channel_id = ? AND batch_hash = ?
+        """, (int(user_id), str(channel_id), str(batch_hash)))
+        conn.commit()
+        conn.close()
+        return True
+    except Exception as e:
+        logger.error(f"Error clearing batch_progress: {e}")
+        return False
+
+
 def get_expiry_info(expiry_str: str) -> tuple[bool, str, int]:
     """
     Returns (is_active: bool, formatted_string: str, days_left: int).
