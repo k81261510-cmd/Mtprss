@@ -152,7 +152,7 @@ Eg » `https://graph.org/file/698599feb76711fa080f6.jpg`
         return (
             f"╭─⌯══ 🎬 <b>𝐕𝐈𝐃𝐄𝐎 𝐋𝐄𝐂𝐓𝐔𝐑𝐄</b> ══⌯──★\n"
             f"{body}\n"
-            f"╰─══ ✪ @Opleech_WD ✪ ══─★"
+            f"╰─══ ✪ @G6803 ✪ ══─★"
         )
 
     @staticmethod
@@ -171,5 +171,5 @@ Eg » `https://graph.org/file/698599feb76711fa080f6.jpg`
         return (
             f"╭─⌯══ 📁 <b>𝐒𝐓𝐔𝐃𝐘 𝐌𝐀𝐓𝐄𝐑𝐈𝐀𝐋</b> ══⌯──★\n"
             f"{body}\n"
-            f"╰─══ ✪ @Opleech_WD ✪ ══─★"
+            f"╰─══ ✪ @G6803 ✪ ══─★"
         )
