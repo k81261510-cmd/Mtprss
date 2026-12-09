@@ -1,14 +1,14 @@
 import os
 
-API_ID    = os.environ.get("API_ID", "29719806")
-API_HASH  = os.environ.get("API_HASH", "c8e87805739aa77bd5bd4076148a9a66")
-BOT_TOKEN = os.environ.get("BOT_TOKEN", "") 
+API_ID    = os.environ.get("API_ID", "37614246")
+API_HASH  = os.environ.get("API_HASH", "4f3b8f1ca29a01cf03167a947d18bab0")
+BOT_TOKEN = os.environ.get("BOT_TOKEN", "9114876215:AAHd1LQwfFKc8_7umVeQ9NbD6s4DSKbljQU") 
 
 WEBHOOK = True
 PORT = int(os.environ.get("PORT", 8870))
 
 # Admin & Owner Telegram IDs (can provide multiple separated by spaces or commas)
-OWNER_ID = int(os.environ.get("OWNER_ID", "8693373153")) if os.environ.get("OWNER_ID", "8693373153").isdigit() else 0
+OWNER_ID = int(os.environ.get("OWNER_ID", "5724309416")) if os.environ.get("OWNER_ID", "5724309416").isdigit() else 0
 raw_admins = os.environ.get("ADMINS", "").replace(",", " ").split()
 ADMINS = [int(x) for x in raw_admins if x.isdigit()]
 if OWNER_ID and OWNER_ID not in ADMINS:
