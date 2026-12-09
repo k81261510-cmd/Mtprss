@@ -1,0 +1,84 @@
+name: Run Mtprss Bot
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  schedule:
+    # GitHub Actions job 6 ghante se zyada nahi chalti, isliye har 5 ghante restart
+    - cron: "0 */5 * * *"
+
+# Ek Telegram token par ek hi polling instance chale
+concurrency:
+  group: mtprss-bot
+  cancel-in-progress: true
+
+jobs:
+  run-bot:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 340
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install system packages
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends ffmpeg aria2 curl wget unzip
+
+      - name: Install N_m3u8DL-RE and mp4decrypt
+        run: |
+          wget -qO /tmp/n_m3u8.tar.gz "https://github.com/nilaoda/N_m3u8DL-RE/releases/download/v0.6.0-beta/N_m3u8DL-RE_v0.6.0-beta_linux-x64_20260629.tar.gz"
+          tar -xzf /tmp/n_m3u8.tar.gz -C /tmp/
+          sudo mv /tmp/N_m3u8DL-RE /usr/local/bin/N_m3u8DL-RE
+          sudo chmod +x /usr/local/bin/N_m3u8DL-RE
+
+          wget -qO /tmp/bento4.zip "https://www.bok.net/Bento4/binaries/Bento4-SDK-1-6-0-641.x86_64-unknown-linux.zip"
+          unzip -q /tmp/bento4.zip -d /tmp/bento4_tmp
+          sudo mv /tmp/bento4_tmp/Bento4-SDK-1-6-0-641.x86_64-unknown-linux/bin/mp4decrypt /usr/local/bin/mp4decrypt
+          sudo chmod +x /usr/local/bin/mp4decrypt
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          python -m pip install -U yt-dlp
+
+      - name: Load secrets into environment
+        # Sirf wahi secrets export honge jo set hain. Khali secret se vars.py ke
+        # default values override ho jaate, isliye empty values skip ki hain.
+        env:
+          API_ID: ${{ secrets.API_ID }}
+          API_HASH: ${{ secrets.API_HASH }}
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          OWNER_ID: ${{ secrets.OWNER_ID }}
+          ADMINS: ${{ secrets.ADMINS }}
+          FREE_LIMIT: ${{ secrets.FREE_LIMIT }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_NAMESPACE_ID: ${{ secrets.CF_NAMESPACE_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_WORKER_URL: ${{ secrets.CF_WORKER_URL }}
+          CF_WORKER_TOKEN: ${{ secrets.CF_WORKER_TOKEN }}
+        run: |
+          for var in API_ID API_HASH BOT_TOKEN OWNER_ID ADMINS FREE_LIMIT \
+                     CF_ACCOUNT_ID CF_NAMESPACE_ID CF_API_TOKEN CF_WORKER_URL CF_WORKER_TOKEN; do
+            val="${!var}"
+            if [ -n "$val" ]; then
+              echo "$var=$val" >> "$GITHUB_ENV"
+              echo "Loaded: $var"
+            fi
+          done
+
+      - name: Run bot
+        env:
+          WEBHOOK: "True"
+          PORT: "8870"
+        run: python3 modules/main.py
+        
